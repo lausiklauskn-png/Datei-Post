@@ -193,3 +193,19 @@ test("Briefkasten: ist die Platte voll, wird auch kein Teil mehr geschrieben", a
     assert.equal((await a.neuesFach()).status, 507); assert.equal((await a.api(p, { fach: f })).bytes.toString().replace(/\.+$/, ""), "vorher", "what is there stays readable");
   } finally { a.zu(); }
 });
+
+test("Briefkasten: jeder Teil ist nach sieben Tagen weg, das Fach bleibt", async () => {
+  const a = await aufbau(); const TAG = 86400000, echt = Date.now;
+  try {
+    const f = await a.neuesFach(), p = `/api/briefkasten/${f.id}`, ZWEI = "cd".repeat(16), DREI = "ef".repeat(16), lege = (n, stand, t) => a.api(`${p}/teil/${n}`, { method: "PUT", fach: f, stand, body: blob(t) });
+    const dir = () => { const g = path.join(a.daten, "briefkasten"); return path.join(g, fs.readdirSync(g)[0], "teile"); }, da = async () => Object.keys((await a.api(p, { fach: f })).daten.teile).sort();
+    const s1 = (await lege(TEIL, 0, "alt")).daten.stand; await lege(ZWEI, 0, "wird erneuert"); await lege(DREI, 0, "ohne Zeit im Namen");
+    const alt = fs.readdirSync(dir()).find((x) => x.startsWith(DREI)); fs.renameSync(path.join(dir(), alt), path.join(dir(), alt.replace(/\.\d+\.bin$/, ".bin")));   // as written before this change
+    fs.writeFileSync(path.join(dir(), "halb.bin.tmp"), "x");
+    Date.now = () => echt() + 5 * TAG; assert.deepEqual(await da(), [TEIL, ZWEI, DREI].sort()); const s2 = (await a.api(`${p}/teil/${ZWEI}`, { fach: f })).kopf.get("x-stand"); assert.equal((await lege(ZWEI, s2, "neu")).status, 200);
+    Date.now = () => echt() + 7 * TAG;   // seven days, not tidied yet: nothing old is handed out any more
+    assert.deepEqual(await da(), [ZWEI]); assert.equal((await a.api(`${p}/teil/${TEIL}`, { fach: f })).status, 404); const w = await lege(TEIL, s1, "mit altem Zähler"); assert.equal(w.status, 409); assert.equal(w.daten.stand, 0);
+    assert.equal(await a.server.aufraeumen(Date.now()), 0, "the Fach stays"); assert.deepEqual(fs.readdirSync(dir()).map((x) => x.slice(0, 32)), [ZWEI], "tidied: gone from the disk too");
+    const s3 = (await lege(TEIL, 0, "wieder da")).daten.stand; assert.ok(s3 > s1); assert.deepEqual(await da(), [TEIL, ZWEI].sort());
+  } finally { Date.now = echt; a.zu(); }
+});

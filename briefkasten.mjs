@@ -19,12 +19,14 @@ const zufall = (n) => crypto.randomBytes(n).toString("hex");
 const gleich = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const hex = (s, n) => typeof s === "string" && s.length === n && /^[0-9a-f]+$/.test(s);
 const b64 = (s, max) => typeof s === "string" && s.length > 0 && s.length <= max && /^[A-Za-z0-9+/=]+$/.test(s);
+const TEILNAME = /^([0-9a-f]{32})\.(\d+)(?:\.(\d+))?\.bin$/;
 const RAUM_MS = 5 * 60 * 1000, RAEUME_MAX = 200;
 
 export function briefkastenEinstellungen(env) {
   return {
     herkunft: (env.BRIEFKASTEN_HERKUNFT || "https://localhost http://tauri.localhost https://tauri.localhost app://paket https://lausiklauskn-png.github.io").split(/\s+/).filter(Boolean),
     tage: Number(env.BRIEFKASTEN_TAGE || 400),          // counted from the last use
+    teilTage: Number(env.BRIEFKASTEN_TEIL_TAGE || 7),   // every part, counted from its upload; the Fach itself (its pass) stays
     teilMax: Number(env.BRIEFKASTEN_TEIL_KB || 4096) * 1024,
     fachMax: Number(env.BRIEFKASTEN_FACH_MB || 600) * 1024 * 1024,
     faecherJeZugang: Number(env.BRIEFKASTEN_FAECHER || 30),
@@ -55,11 +57,15 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
   const metaSchreiben = (dir, m) => sicherSchreiben(path.join(dir, "meta.json"), JSON.stringify(m));
   // Ended on purpose: the contents go, a note stays, so the other device can tell "ended" (410) from "lost" (404)
   const beenden = async (dir, m) => { await metaSchreiben(dir, { token: m.token, ende: new Date().toISOString(), benutzt: new Date().toISOString() }); await fsp.rm(path.join(dir, "teile"), { recursive: true, force: true }); };
-  // the stand is part of the file name: content and counter change in one rename
+  // the stand is part of the file name: content and counter change in one rename. The third number is the
+  // time of the upload (older files without it: the time on the disk). What is too old does not exist any
+  // more, even before the hourly tidying takes it away - an hour early, so that seven days are never exceeded.
+  const teilFrist = bk.teilTage * 86400 * 1000 - 3600 * 1000;
+  const teilZeit = async (dir, f, m) => (m[3] ? Number(m[3]) : (await fsp.stat(path.join(dir, "teile", f)).catch(() => ({ mtimeMs: 0 }))).mtimeMs);
   async function teile(dir) {
     const aus = new Map();
     for (const f of await fsp.readdir(path.join(dir, "teile")).catch(() => [])) {
-      const m = f.match(/^([0-9a-f]{32})\.(\d+)\.bin$/); if (!m) continue;
+      const m = f.match(TEILNAME); if (!m || (await teilZeit(dir, f, m)) + teilFrist <= Date.now()) continue;
       const alt = aus.get(m[1]); if (!alt || Number(m[2]) > alt.stand) aus.set(m[1], { stand: Number(m[2]), datei: path.join(dir, "teile", f) });
     }
     return aus;
@@ -189,7 +195,7 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
       // A new part starts at the clock, not at 1: if an old one was removed meanwhile, a device that
       // still remembers its counter must not mistake the new one for the one it has already read.
       const neu = da ? stand + 1 : Date.now();
-      await sicherSchreiben(path.join(f.dir, "teile", `${name}.${neu}.bin`), Buffer.concat(stuecke));
+      await sicherSchreiben(path.join(f.dir, "teile", `${name}.${neu}.${Date.now()}.bin`), Buffer.concat(stuecke));
       if (da) await fsp.rm(da.datei, { force: true });
       antwort(res, 200, { stand: neu });
     });
@@ -205,6 +211,15 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
     bearbeiten,
     uebersicht: async (zugang) => { const l = await vonZugang(zugang); let bytes = 0; for (const x of l) bytes += await groesse(await teile(x.dir)); return { faecher: l.length, bytes }; },
     widerrufen: async (zugang) => { for (const x of await vonZugang(zugang)) await beenden(x.dir, x.m); },
-    aufraeumen: async (jetzt) => { let weg = 0; for (const x of await alle()) if (Date.parse(x.m.benutzt) + bk.tage * 86400 * 1000 <= jetzt) { await fsp.rm(x.dir, { recursive: true, force: true }); weg++; } return weg; },
+    aufraeumen: async (jetzt) => {
+      let weg = 0;
+      for (const x of await alle()) {
+        if (Date.parse(x.m.benutzt) + bk.tage * 86400 * 1000 <= jetzt) { await fsp.rm(x.dir, { recursive: true, force: true }); weg++; continue; }
+        for (const f of await fsp.readdir(path.join(x.dir, "teile")).catch(() => [])) {   // also what a power cut left half written
+          const p = path.join(x.dir, "teile", f); if ((await teilZeit(x.dir, f, f.match(TEILNAME) || [])) + teilFrist <= jetzt) await fsp.rm(p, { force: true });
+        }
+      }
+      return weg;
+    },
   };
 }

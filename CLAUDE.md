@@ -53,6 +53,9 @@ node tests/gegenprobe.mjs      # 33 Fälle, jeder muss rot werden — mit dem ri
   Seit 2026-12-29 auch für Mein Rezeptbuch und Mein Mixarium (Kopie dort ebenso unter `tests/briefkasten/`): Herkunft `app://paket`
   (Windows-Fassung), je Bild ein Teil, ein Teil einzeln löschbar (nur mit gelesenem Zähler), 600 MB und 5000 Teile je Fach. Ein neuer Teil
   zählt ab der Uhrzeit, nie ab 1: sonst hielte ein Gerät ihn für den alten, den es schon kennt.
+  **Jeder Teil ist spätestens sieben Tage nach dem Hochladen gelöscht** (`BRIEFKASTEN_TEIL_TAGE`, Klaus 2026-12-29); Abgelaufenes wird
+  auch vor dem stündlichen Aufräumen nie ausgeliefert. Das Fach (Ausweis) bleibt. Die Apps legen neu hin, was gebraucht wird.
+  Der Text in den Datenschutzerklärungen nennt diese Frist: nie verlängern, ohne ihn zu ändern.
 - **Zwei Riegel decken einander:** eine gewöhnliche Datei hat kein `ablauf`, also
   gilt sie schon über `ksAbgelaufen` als abgelaufen. Ein Gegenprobe-Fall, der nur
   die Art-Prüfung wegnahm, war **blind** — Fall 27 nimmt beide zugleich.

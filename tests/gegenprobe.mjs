@@ -109,6 +109,10 @@ const FAELLE = [
     "if (Date.parse(x.m.benutzt) + bk.tage * 86400 * 1000 <= jetzt)", "if (false)", "Grenzen"],
   ["Briefkasten: auf die volle Platte wird weiter geschrieben", "briefkasten.mjs",
     "if (voll() || (await groesse(alle)) + n > bk.fachMax)", "if ((await groesse(alle)) + n > bk.fachMax)", "Platte voll"],
+  ["Briefkasten: Abgelaufenes wird bis zum Aufräumen ausgeliefert", "briefkasten.mjs",
+    "if (!m || (await teilZeit(dir, f, m)) + teilFrist <= Date.now()) continue;", "if (!m) continue;", "sieben Tagen"],
+  ["Briefkasten: Abgelaufenes bleibt auf der Platte", "briefkasten.mjs",
+    "+ teilFrist <= jetzt) await fsp.rm(p, { force: true });", "+ teilFrist <= jetzt) ;", "sieben Tagen"],
   ["Server: eine unsinnige Adresse beendet ihn", "server.mjs",
     'const url = new URL(req.url, "http://x").pathname;', 'let url; try { url = new URL(req.url, "http://x").pathname; } catch { return; }', "unsinnige Adresse"],
 ];
