@@ -14,6 +14,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { briefkastenBauen, briefkastenEinstellungen } from "./briefkasten.mjs";
 import { ableiten, TEIL_BYTES, teileFuer } from "./public/krypto.js";
 
 const HIER = path.dirname(fileURLToPath(import.meta.url));
@@ -33,6 +34,7 @@ export function einstellungen(env = process.env) {
     kimsyncHerkunft: env.KIMSYNC_HERKUNFT || "https://lausiklauskn-png.github.io",
     kimsyncTage: Number(env.KIMSYNC_TAGE || 14),
     kimsyncMaxBytes: Number(env.KIMSYNC_MAX_MB || 1024) * 1024 * 1024,
+    briefkasten: briefkastenEinstellungen(env),
   };
 }
 
@@ -136,6 +138,8 @@ export function starten(cfg = einstellungen()) {
     const c = await jsonLesen(codeDatei(cfg.daten, kh));
     return c ? { ...c, kh } : null;
   }
+
+  const bk = briefkastenBauen({ daten: cfg.daten, bk: cfg.briefkasten, antwort, jsonKoerper, codeLesen, sperre: { gesperrt, fehler }, voll: () => platz(cfg.daten, cfg).voll });
 
   async function dateiAnlegen(req, res, ip) {
     const b = await jsonKoerper(req);
@@ -270,7 +274,7 @@ export function starten(cfg = einstellungen()) {
   // Expired Kim-sync files go away; so do uploads that never finished
   // (a day is plenty for a phone on mobile data).
   async function aufraeumen(jetzt = Date.now()) {
-    let weg = 0;
+    let weg = await bk.aufraeumen(jetzt).catch((e) => { console.error(e); return 0; });
     for (const id of await fsp.readdir(pfade(cfg.daten).dateien).catch(() => [])) {
       const d = await dateiLesen(id);
       if (!d || d.art !== "kimsync") continue;
@@ -317,7 +321,9 @@ export function starten(cfg = einstellungen()) {
       const meine = ks.filter((d) => d.kimsyncCode === c.kh.slice(0, 16));
       return { ...codeAussen(c), videos: meine.length, bytes: meine.reduce((s, d) => s + d.groesse, 0) };
     });
-    antwort(res, 200, { dateien, uploadCodes, kimsyncCodes, kimsync: { tage: cfg.kimsyncTage, herkunft: cfg.kimsyncHerkunft }, platz: platz(cfg.daten, cfg) });
+    const akteCodes = [];
+    for (const c of codes) if (c.art === "akte") akteCodes.push({ ...codeAussen(c), ...(await bk.uebersicht(c.kh.slice(0, 16))) });
+    antwort(res, 200, { dateien, uploadCodes, kimsyncCodes, akteCodes, kimsync: { tage: cfg.kimsyncTage, herkunft: cfg.kimsyncHerkunft }, platz: platz(cfg.daten, cfg) });
   }
 
   async function codeAnlegen(req, res, art, dateiId) {
@@ -377,8 +383,9 @@ export function starten(cfg = einstellungen()) {
 
   const server = http.createServer(async (req, res) => {
     const ip = ipVon(req);
-    const url = new URL(req.url, "http://x").pathname;
     try {
+      // inside the try: "GET //" is no valid address and used to take the whole server down
+      const url = new URL(req.url, "http://x").pathname;
       if (!url.startsWith("/api/")) return req.method === "GET" ? await statisch(res, url) : antwort(res, 405, {});
       let m;
       if (url === "/api/anmelden" && req.method === "POST") {
@@ -415,11 +422,14 @@ export function starten(cfg = einstellungen()) {
         return antwort(res, 404, { fehler: "weg" }, KS_KOPF(req));
       }
 
+      if (url.startsWith("/api/briefkasten/")) return await bk.bearbeiten(req, res, ip, url);
+
       // everything below: master only
       if (!hauptOk(req)) return antwort(res, 401, { fehler: "anmelden" });
       if (url === "/api/liste" && req.method === "GET") return await liste(res);
       if (url === "/api/upload-codes" && req.method === "POST") return await codeAnlegen(req, res, "hochladen");
       if (url === "/api/kimsync-codes" && req.method === "POST") return await codeAnlegen(req, res, "kimsync");
+      if (url === "/api/akte-codes" && req.method === "POST") return await codeAnlegen(req, res, "akte");
       if ((m = url.match(/^\/api\/dateien\/([0-9a-f]{24})\/codes$/)) && req.method === "POST") return await codeAnlegen(req, res, "abholen", m[1]);
       if ((m = url.match(/^\/api\/dateien\/([0-9a-f]{24})\/haupt$/)) && req.method === "POST") {
         const d = await dateiLesen(m[1]); const b = await jsonKoerper(req);
@@ -439,6 +449,7 @@ export function starten(cfg = einstellungen()) {
         const c = await codeNachId(m[1]);
         if (!c) return antwort(res, 404, {});
         await fsp.rm(codeDatei(cfg.daten, c.kh), { force: true });
+        if (c.art === "akte") await bk.widerrufen(m[1]);
         if (c.art === "kimsync") { // its videos go with it
           for (const id of await fsp.readdir(pfade(cfg.daten).dateien).catch(() => [])) {
             const d = await dateiLesen(id);

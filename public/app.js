@@ -95,14 +95,18 @@ async function verschluesseltHochladen(datei, { schluesselHaupt, uploadKennung, 
 // ── share panel ────────────────────────────────────────────────────
 function teilenZeigen(code, art) {
   const link = `${location.origin}${location.pathname}#${art}=${code}`;
-  const text = art === "kimsync"
+  const text = art === "akte"
+    ? `Zugang für den Abgleich in der Privaten Akte:\nZugangscode: ${code}\n\nIm Portemonnaie unter Konto → „Handy und Tablet abgleichen" eintragen.`
+    : art === "kimsync"
     ? `Zugang für große Videos in Kim-sync:\nServer: ${location.origin}\nZugangscode: ${code}\n\nIn Kim-sync unter Einstellungen → „Große Videos" eintragen.`
     : art === "abholen"
     ? `Hier ist eine Datei für dich:\n${link}\n\nCode: ${code}\nDer Code gilt für ein Mal.`
     : `Hier kannst du mir eine Datei schicken:\n${link}\n\nCode: ${code}\nDer Code gilt für eine Datei.`;
-  $("#teilen-titel").textContent = art === "kimsync" ? "Zugang für Kim-sync" : art === "abholen" ? "Code zum Abholen" : "Code zum Abgeben";
+  $("#teilen-titel").textContent = art === "akte" ? "Zugang für die Private Akte" : art === "kimsync" ? "Zugang für Kim-sync" : art === "abholen" ? "Code zum Abholen" : "Code zum Abgeben";
   $("#teilen-code").textContent = code;
-  $("#teilen-hinweis").textContent = art === "kimsync"
+  $("#teilen-hinweis").textContent = art === "akte"
+    ? "Einmal auf dem ersten Gerät eintragen: Private Akte → Portemonnaie → Konto → „Handy und Tablet abgleichen“. Das zweite Gerät braucht ihn nicht."
+    : art === "kimsync"
     ? `In Kim-sync unter Einstellungen → „Große Videos" eintragen: Server ${location.origin} und diesen Code. Er gilt, bis du ihn zurückziehst.`
     : art === "abholen"
     ? "Gilt für einen vollständigen Download. Du findest den Code später auch in deiner Liste."
@@ -328,6 +332,17 @@ $("#kimsync-code-neu").addEventListener("click", async () => {
     await listeZeichnen();
   } catch (e) { fortschritt(null); melden(e.message, "fehler"); }
 });
+$("#akte-code-neu").addEventListener("click", async () => {
+  try {
+    fortschritt("Zugang wird erzeugt …", 0);
+    const code = K.neuerCode();
+    const { kennung } = await K.ableiten(K.normalisiereCode(code), "akte");
+    await api("/api/akte-codes", { method: "POST", body: { kennung, codeHaupt: await K.textEinpacken(code, sitzung.schluessel, "code") } });
+    fortschritt(null);
+    teilenZeigen(code, "akte");
+    await listeZeichnen();
+  } catch (e) { fortschritt(null); melden(e.message, "fehler"); }
+});
 $("#upload-code-neu").addEventListener("click", async () => {
   try {
     fortschritt("Code wird erzeugt …", 0);
@@ -425,6 +440,20 @@ async function listeZeichnen() {
       } }, "zeigen"), " ",
       el("button", { onclick: async () => {
         if (!confirm("Diesen Zugang zurückziehen? Kim-sync kann damit nichts mehr ablegen, und die Videos dieses Zugangs werden gelöscht.")) return;
+        try { await api("/api/codes/" + c.id, { method: "DELETE" }); await listeZeichnen(); } catch (e) { melden(e.message, "fehler"); }
+      } }, "zurückziehen")));
+  }
+
+  const ak = $("#akte-liste"); ak.replaceChildren();
+  const az = daten.akteCodes || [];
+  if (!az.length) ak.append(el("li", { class: "info" }, "Kein Zugang."));
+  for (const c of az) {
+    ak.append(el("li", {}, `Zugang vom ${datum(c.erstellt)} · ${c.faecher ? "in Benutzung, " + groesse(c.bytes) : "noch nicht benutzt"} `,
+      el("button", { onclick: async () => {
+        try { teilenZeigen(await K.textAuspacken(c.codeHaupt, sitzung.schluessel, "code"), "akte"); } catch (e) { melden(e.message, "fehler"); }
+      } }, "zeigen"), " ",
+      el("button", { onclick: async () => {
+        if (!confirm("Diesen Zugang zurückziehen? Der Abgleich damit endet. Die Buchungen bleiben auf den Geräten.")) return;
         try { await api("/api/codes/" + c.id, { method: "DELETE" }); await listeZeichnen(); } catch (e) { melden(e.message, "fehler"); }
       } }, "zurückziehen")));
   }

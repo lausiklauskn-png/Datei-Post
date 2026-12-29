@@ -1,0 +1,200 @@
+// Briefkasten (Klaus 2026-12-29: "Abgleich Handy und Tablet"): two devices of one
+// person keep the same household book in step. The server is a dumb shelf: a "Fach"
+// holds small encrypted parts, each with a counter ("stand"). Writing needs the
+// stand one has read, so nobody overwrites what he has not seen. Contents, names
+// and the key never arrive here in the clear.
+//
+// Pairing: device A opens a room (four digits, five minutes, one guest). A commits
+// to its public key first (zusage). The guest fetches that commitment in ONE call and
+// sends his own key in the NEXT: whoever sits in between has to fix his numbers before
+// he knows the guest's key, so both screens agree only by luck (1 in 10,000). Never
+// put the two steps into one call - a server could then try until the numbers match.
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import crypto from "node:crypto";
+
+const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
+const zufall = (n) => crypto.randomBytes(n).toString("hex");
+const gleich = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+const hex = (s, n) => typeof s === "string" && s.length === n && /^[0-9a-f]+$/.test(s);
+const b64 = (s, max) => typeof s === "string" && s.length > 0 && s.length <= max && /^[A-Za-z0-9+/=]+$/.test(s);
+const RAUM_MS = 5 * 60 * 1000, RAEUME_MAX = 200;
+
+export function briefkastenEinstellungen(env) {
+  return {
+    herkunft: (env.BRIEFKASTEN_HERKUNFT || "https://localhost http://tauri.localhost https://tauri.localhost https://lausiklauskn-png.github.io").split(/\s+/).filter(Boolean),
+    tage: Number(env.BRIEFKASTEN_TAGE || 400),          // counted from the last use
+    teilMax: Number(env.BRIEFKASTEN_TEIL_KB || 4096) * 1024,
+    fachMax: Number(env.BRIEFKASTEN_FACH_MB || 40) * 1024 * 1024,
+    faecherJeZugang: Number(env.BRIEFKASTEN_FAECHER || 5),
+    teileMax: 1000,
+  };
+}
+
+export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, sperre, voll }) {
+  const wurzel = path.join(daten, "briefkasten");
+  fs.mkdirSync(wurzel, { recursive: true });
+  const ordner = (fach) => path.join(wurzel, sha256(fach));   // the id itself is not on the disk
+  const raeume = new Map();                                    // number -> room, memory only
+  const ketten = new Map();
+  // one after the other per Fach: reading the stand and writing must not interleave
+  const nacheinander = (k, tun) => {
+    const p = (ketten.get(k) || Promise.resolve()).then(tun, tun), still = p.catch(() => {});
+    ketten.set(k, still); still.then(() => { if (ketten.get(k) === still) ketten.delete(k); });
+    return p;
+  };
+  // only "not there" means "no such Fach"; a disk error must never look like an ended one
+  const metaLesen = async (dir) => { let t; try { t = await fsp.readFile(path.join(dir, "meta.json"), "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; } return JSON.parse(t); };
+  // written, flushed, then renamed: a power cut leaves the old file, never an empty new one
+  const sicherSchreiben = async (ziel, inhalt) => {
+    const tmp = `${ziel}.${zufall(4)}.tmp`;
+    try { const h = await fsp.open(tmp, "w"); try { await h.writeFile(inhalt); await h.sync(); } finally { await h.close(); } await fsp.rename(tmp, ziel); }
+    catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); throw e; }
+  };
+  const metaSchreiben = (dir, m) => sicherSchreiben(path.join(dir, "meta.json"), JSON.stringify(m));
+  // Ended on purpose: the contents go, a note stays, so the other device can tell "ended" (410) from "lost" (404)
+  const beenden = async (dir, m) => { await metaSchreiben(dir, { token: m.token, ende: new Date().toISOString(), benutzt: new Date().toISOString() }); await fsp.rm(path.join(dir, "teile"), { recursive: true, force: true }); };
+  // the stand is part of the file name: content and counter change in one rename
+  async function teile(dir) {
+    const aus = new Map();
+    for (const f of await fsp.readdir(path.join(dir, "teile")).catch(() => [])) {
+      const m = f.match(/^([0-9a-f]{32})\.(\d+)\.bin$/); if (!m) continue;
+      const alt = aus.get(m[1]); if (!alt || Number(m[2]) > alt.stand) aus.set(m[1], { stand: Number(m[2]), datei: path.join(dir, "teile", f) });
+    }
+    return aus;
+  }
+  const groesse = async (t) => { let n = 0; for (const x of t.values()) n += (await fsp.stat(x.datei).catch(() => ({ size: 0 }))).size; return n; };
+  async function mitFach(req, fach) {
+    const dir = ordner(fach), m = await metaLesen(dir);
+    if (!m) return { status: 404 };
+    if (!gleich(sha256(String(req.headers["x-fach-token"] || "")), m.token)) return { status: 403 };
+    if (m.ende) return { status: 410 };
+    if (Date.now() - Date.parse(m.benutzt) > 86400 * 1000) await metaSchreiben(dir, { ...m, benutzt: new Date().toISOString() });
+    return { dir, m };
+  }
+  const raumWeg = () => { for (const [n, r] of raeume) if (r.bis <= Date.now()) raeume.delete(n); };
+  const raumVon = (fach) => { raumWeg(); return [...raeume.values()].find((r) => r.fach === fach) || null; };
+
+  async function bearbeiten(req, res, ip, url) {
+    const o = req.headers.origin; res.setHeader("vary", "origin");
+    if (o && bk.herkunft.includes(o)) { res.setHeader("access-control-allow-origin", o); res.setHeader("access-control-expose-headers", "x-stand"); }
+    if (req.method === "OPTIONS") {
+      if (!o || !bk.herkunft.includes(o)) { res.writeHead(403); return res.end(); }
+      res.writeHead(204, { "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS", "access-control-allow-headers": "content-type, x-fach-token, x-gast, x-stand", "access-control-max-age": "600" });
+      return res.end();
+    }
+    const rest = url.slice("/api/briefkasten".length); let m;
+
+    if (rest === "/faecher" && req.method === "POST") {
+      if (sperre.gesperrt(ip)) return antwort(res, 429, { fehler: "gesperrt" });
+      const b = await jsonKoerper(req), c = await codeLesen(b.kennung);
+      if (!c || c.art !== "akte" || c.status !== "offen") { sperre.fehler(ip); return antwort(res, 403, { fehler: "code" }); }
+      if (!hex(b.fach, 32) || !hex(b.token, 64)) return antwort(res, 400, { fehler: "fach" });
+      if (voll()) return antwort(res, 507, { fehler: "voll" });
+      return nacheinander("zugang", async () => {
+        const dir = ordner(b.fach), zugang = c.kh.slice(0, 16);
+        if (fs.existsSync(dir)) return antwort(res, 409, { fehler: "doppelt" });
+        if ((await vonZugang(zugang)).length >= bk.faecherJeZugang) return antwort(res, 409, { fehler: "zu_viele" });
+        await fsp.mkdir(path.join(dir, "teile"), { recursive: true });
+        const jetzt = new Date().toISOString(); await metaSchreiben(dir, { token: sha256(b.token), zugang, erstellt: jetzt, benutzt: jetzt });
+        antwort(res, 201, { ok: true, tage: bk.tage });
+      });
+    }
+
+    // ── the guest: knows only the four digits ──
+    if ((m = rest.match(/^\/raum\/(\d{4})$/))) {
+      const schl = "raum:" + ip; raumWeg(); const r = raeume.get(m[1]);
+      if (req.method === "POST") {
+        if (sperre.gesperrt(schl)) return antwort(res, 429, { fehler: "gesperrt" });
+        await jsonKoerper(req);
+        if (!r || r.gast) { sperre.fehler(schl); return antwort(res, 404, { fehler: "raum" }); }
+        r.gast = zufall(16);
+        return antwort(res, 200, { gast: r.gast, zusage: r.zusage });
+      }
+      if (!r || !r.gast || !gleich(r.gast, String(req.headers["x-gast"] || ""))) return antwort(res, 404, { fehler: "raum" });
+      if (req.method === "PUT") {   // his key, once, after he holds the commitment
+        const b = await jsonKoerper(req); if (!b64(b.pk, 200)) return antwort(res, 400, { fehler: "pk" });
+        if (r.pkGast) return antwort(res, 409, { fehler: "offen" });
+        r.pkGast = b.pk; return antwort(res, 200, { ok: true });
+      }
+      if (req.method === "GET") return antwort(res, 200, { pk: r.pk || null, zufall: r.zufall || null, paket: r.paket || null });
+      if (req.method === "DELETE") { raeume.delete(m[1]); return antwort(res, 200, { ok: true }); }
+      return antwort(res, 405, {});
+    }
+
+    if (!(m = rest.match(/^\/([0-9a-f]{32})(\/.*)?$/))) return antwort(res, 404, { fehler: "weg" });
+    const fach = m[1], unter = m[2] || "", f = await mitFach(req, fach);
+    if (f.status) return antwort(res, f.status, { fehler: { 403: "token", 404: "fach", 410: "beendet" }[f.status] });
+
+    if (!unter && req.method === "GET") return antwort(res, 200, { teile: Object.fromEntries([...(await teile(f.dir))].map(([n, t]) => [n, t.stand])) });
+    if (!unter && req.method === "DELETE") return nacheinander(fach, async () => {
+      for (const [n, r] of raeume) if (r.fach === fach) raeume.delete(n);
+      await beenden(f.dir, f.m); antwort(res, 200, { ok: true });
+    });
+
+    if (unter === "/raum") {
+      const r = raumVon(fach);
+      if (req.method === "POST") {
+        const b = await jsonKoerper(req);
+        if (!hex(b.zusage, 64)) return antwort(res, 400, { fehler: "zusage" });
+        for (const [n, x] of raeume) if (x.fach === fach) raeume.delete(n);
+        if (raeume.size >= RAEUME_MAX) return antwort(res, 503, { fehler: "belegt" });
+        let nr; do nr = String(crypto.randomInt(0, 10000)).padStart(4, "0"); while (raeume.has(nr));
+        raeume.set(nr, { fach, zusage: b.zusage, bis: Date.now() + RAUM_MS });
+        return antwort(res, 201, { nummer: nr, sekunden: RAUM_MS / 1000 });
+      }
+      if (!r) return antwort(res, 404, { fehler: "raum" });
+      if (req.method === "GET") return antwort(res, 200, { pk: r.pkGast || null });
+      if (req.method === "PUT") {
+        const b = await jsonKoerper(req);
+        if (!r.pkGast) return antwort(res, 409, { fehler: "gast" });
+        if (b.pk !== undefined) {   // open the commitment, once
+          if (r.pk) return antwort(res, 409, { fehler: "offen" });
+          if (!b64(b.pk, 200) || !hex(b.zufall, 64)) return antwort(res, 400, { fehler: "pk" });
+          r.pk = b.pk; r.zufall = b.zufall;
+        } else { if (!r.pk || !b64(b.paket, 2000)) return antwort(res, 400, { fehler: "paket" }); r.paket = b.paket; }
+        return antwort(res, 200, { ok: true });
+      }
+      if (req.method === "DELETE") { for (const [n, x] of raeume) if (x === r) raeume.delete(n); return antwort(res, 200, { ok: true }); }
+      return antwort(res, 405, {});
+    }
+
+    if (!(m = unter.match(/^\/teil\/([0-9a-f]{32})$/))) return antwort(res, 404, { fehler: "weg" });
+    const name = m[1];
+    if (req.method === "GET") {
+      const t = (await teile(f.dir)).get(name), daten2 = t && await fsp.readFile(t.datei).catch(() => null);
+      if (!daten2) return antwort(res, 404, { fehler: "teil" });
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": daten2.length, "cache-control": "no-store", "x-stand": String(t.stand) });
+      return res.end(daten2);
+    }
+    if (req.method !== "PUT") return antwort(res, 405, {});
+    const stuecke = []; let n = 0;
+    for await (const c of req) { n += c.length; if (n > bk.teilMax) return antwort(res, 413, { fehler: "zu_gross", max: bk.teilMax }, { connection: "close" }); stuecke.push(c); }
+    if (n < 28) return antwort(res, 400, { fehler: "teilgroesse" });
+    const erwartet = Number(req.headers["x-stand"]); if (!Number.isInteger(erwartet) || erwartet < 0) return antwort(res, 400, { fehler: "stand" });
+    return nacheinander(fach, async () => {
+      const m = await metaLesen(f.dir); if (!m || m.ende) return antwort(res, m ? 410 : 404, { fehler: m ? "beendet" : "fach" });   // ended meanwhile
+      const alle = await teile(f.dir), da = alle.get(name), stand = da ? da.stand : 0;
+      if (stand !== erwartet) return antwort(res, 409, { fehler: "stand", stand });
+      if (!da && alle.size >= bk.teileMax) return antwort(res, 507, { fehler: "voll" });
+      if (voll() || (await groesse(alle)) + n > bk.fachMax) return antwort(res, 507, { fehler: "voll" });
+      await sicherSchreiben(path.join(f.dir, "teile", `${name}.${stand + 1}.bin`), Buffer.concat(stuecke));
+      if (da) await fsp.rm(da.datei, { force: true });
+      antwort(res, 200, { stand: stand + 1 });
+    });
+  }
+
+  async function alle() {
+    const aus = [];
+    for (const d of await fsp.readdir(wurzel).catch(() => [])) { const dir = path.join(wurzel, d), m = await metaLesen(dir).catch(() => null); if (m) aus.push({ dir, m }); }
+    return aus;
+  }
+  const vonZugang = async (zugang) => (await alle()).filter((x) => x.m.zugang === zugang);
+  return {
+    bearbeiten,
+    uebersicht: async (zugang) => { const l = await vonZugang(zugang); let bytes = 0; for (const x of l) bytes += await groesse(await teile(x.dir)); return { faecher: l.length, bytes }; },
+    widerrufen: async (zugang) => { for (const x of await vonZugang(zugang)) await beenden(x.dir, x.m); },
+    aufraeumen: async (jetzt) => { let weg = 0; for (const x of await alle()) if (Date.parse(x.m.benutzt) + bk.tage * 86400 * 1000 <= jetzt) { await fsp.rm(x.dir, { recursive: true, force: true }); weg++; } return weg; },
+  };
+}

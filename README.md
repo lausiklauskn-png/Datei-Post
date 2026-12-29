@@ -47,6 +47,15 @@ Server geschickt.
 - Platz: ab 80 % belegt warnt die Seite, ab 95 % nimmt sie nichts mehr an — die
   Webseite und das Relais liegen auf derselben Platte.
 
+## Private Akte: Handy und Tablet abgleichen
+
+1. Mit dem Hauptcode anmelden, **„📒 Zugang für die Private Akte erzeugen"** drücken.
+2. Am ersten Gerät: Portemonnaie → Konto → „Handy und Tablet abgleichen" → Code eingeben.
+3. Am zweiten Gerät die vier Ziffern eingeben, die das erste zeigt, und die Prüfzahl vergleichen.
+
+Hier liegen nur verschlüsselte Teile. Der Schlüssel bleibt auf den beiden Geräten.
+Ein Widerruf löscht, was unter diesem Zugang liegt; auf den Geräten bleibt alles.
+
 ## Große Videos für Kim-sync
 
 Kim-sync (der Mini-Messenger) schickt Videos über 20 MB nicht über die Relais,

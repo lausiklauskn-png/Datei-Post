@@ -1,0 +1,171 @@
+// Briefkasten: two devices of one person keep their household book in step (Klaus 2026-12-29).
+// Everything here is made up. The devices' side is played with plain fetch.
+import test from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import * as K from "../public/krypto.js";
+import { starten, einstellungen, hauptcodeSetzen } from "../server.mjs";
+
+const HAUPT = "ein-langer-hauptcode-fuer-die-probe", APP = "https://localhost";
+const hex = (n) => crypto.randomBytes(n).toString("hex");
+const kennungen = new Map(); // 600k rounds once per code is enough
+const kennungVon = async (code) => { if (!kennungen.has(code)) kennungen.set(code, (await K.ableiten(K.normalisiereCode(code), "akte")).kennung); return kennungen.get(code); };
+
+async function aufbau(env = {}) {
+  const daten = fs.mkdtempSync(path.join(os.tmpdir(), "datei-post-bk-"));
+  await hauptcodeSetzen(daten, HAUPT);
+  const server = starten(einstellungen({ DATEN: daten, ...env }));
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const basis = `http://127.0.0.1:${server.address().port}`;
+  const api = async (pfad, { method = "GET", body, headers = {}, token, fach, stand, gast } = {}) => {
+    const h = { origin: APP, ...headers };
+    if (token) h.authorization = "Bearer " + token;
+    if (fach) h["x-fach-token"] = fach.token;
+    if (gast) h["x-gast"] = gast;
+    if (stand !== undefined) h["x-stand"] = String(stand);
+    const roh = body instanceof Uint8Array;
+    const r = await fetch(basis + pfad, { method, headers: h, body: body === undefined ? undefined : roh ? body : JSON.stringify(body) });
+    const bytes = Buffer.from(await r.arrayBuffer()); let json = {}; try { json = JSON.parse(bytes.toString("utf8")); } catch { /* binary */ }
+    return { status: r.status, kopf: r.headers, daten: json, bytes };
+  };
+  const { kennung } = await K.ableiten(HAUPT, "haupt");
+  const token = (await api("/api/anmelden", { method: "POST", body: { kennung } })).daten.token;
+  const code = K.neuerCode();
+  assert.equal((await api("/api/akte-codes", { method: "POST", token, body: { kennung: await kennungVon(code), codeHaupt: "QUJD" } })).status, 201);
+  const neuesFach = async () => { const f = { id: hex(16), token: hex(32) }; const r = await api("/api/briefkasten/faecher", { method: "POST", body: { kennung: await kennungVon(code), fach: f.id, token: f.token } }); return { ...f, status: r.status, fehler: r.daten.fehler }; };
+  return { daten, api, server, token, code, neuesFach, zu: () => { server.close(); fs.rmSync(daten, { recursive: true, force: true }); } };
+}
+const TEIL = "ab".repeat(16), blob = (t) => new TextEncoder().encode(t.padEnd(40, "."));
+
+test("Briefkasten: ablegen, holen, der Zähler schützt vor Überschreiben", async () => {
+  const a = await aufbau();
+  try {
+    const f = await a.neuesFach(); assert.equal(f.status, 201);
+    const p = `/api/briefkasten/${f.id}`;
+    assert.deepEqual((await a.api(p, { fach: f })).daten, { teile: {} });
+    assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("eins") })).daten.stand, 1);
+    const alt = await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("zwei") });
+    assert.equal(alt.status, 409); assert.equal(alt.daten.stand, 1);
+    assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 1, body: blob("zwei") })).daten.stand, 2);
+    const g = await a.api(`${p}/teil/${TEIL}`, { fach: f });
+    assert.equal(g.bytes.toString().replace(/\.+$/, ""), "zwei"); assert.equal(g.kopf.get("x-stand"), "2");
+    assert.equal(g.kopf.get("access-control-expose-headers"), "x-stand");
+    assert.deepEqual((await a.api(p, { fach: f })).daten, { teile: { [TEIL]: 2 } });
+    // ten at once with the same stand: exactly one wins
+    const l = await Promise.all(Array.from({ length: 10 }, (_, i) => a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 2, body: blob("gleichzeitig" + i) })));
+    assert.deepEqual(l.map((x) => x.status).sort(), [200, ...Array(9).fill(409)]);
+  } finally { a.zu(); }
+});
+
+test("Briefkasten: ohne Zugang kein Fach, ohne Fach-Token kein Blick hinein", async () => {
+  const a = await aufbau({ FEHLER_MAX: "3" });
+  try {
+    const f = await a.neuesFach(), p = `/api/briefkasten/${f.id}`;
+    await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("geheim") });
+    for (const [pfad, method] of [[p, "GET"], [p, "DELETE"], [`${p}/teil/${TEIL}`, "GET"], [`${p}/teil/${TEIL}`, "PUT"], [`${p}/raum`, "POST"], [`${p}/raum`, "GET"]])
+      assert.equal((await a.api(pfad, { method, fach: { token: hex(32) }, stand: 1, body: method === "PUT" || method === "POST" ? blob("x") : undefined })).status, 403, `${method} ${pfad}`);
+    assert.equal((await a.api(p, { fach: f })).status, 200);
+    assert.equal((await a.api(`/api/briefkasten/${hex(16)}`, { fach: f })).status, 404);
+    const falsch = () => a.api("/api/briefkasten/faecher", { method: "POST", body: { kennung: hex(32), fach: hex(16), token: hex(32) } });
+    assert.deepEqual([(await falsch()).status, (await falsch()).status, (await falsch()).status, (await falsch()).status], [403, 403, 403, 429]);
+    // nothing on the disk names the Fach or its token
+    const namen = fs.readdirSync(a.daten, { recursive: true }).join("\n");
+    assert.ok(!namen.includes(f.id)); assert.ok(!fs.readFileSync(path.join(a.daten, "briefkasten", fs.readdirSync(path.join(a.daten, "briefkasten"))[0], "meta.json"), "utf8").includes(f.token));
+  } finally { a.zu(); }
+});
+
+test("Briefkasten: ein Zugang für Kim-sync öffnet kein Fach", async () => {
+  const a = await aufbau();
+  try {
+    const kennung = hex(32); await a.api("/api/kimsync-codes", { method: "POST", token: a.token, body: { kennung, codeHaupt: "QUJD" } });
+    assert.equal((await a.api("/api/briefkasten/faecher", { method: "POST", body: { kennung, fach: hex(16), token: hex(32) } })).status, 403);
+    assert.equal((await a.api("/api/akte-codes", { method: "POST", body: { kennung: hex(32), codeHaupt: "QUJD" } })).status, 401);
+  } finally { a.zu(); }
+});
+
+test("Briefkasten: verbinden mit vier Ziffern, ein Gast, eine Offenlegung", async () => {
+  const a = await aufbau();
+  try {
+    const f = await a.neuesFach(), r = `/api/briefkasten/${f.id}/raum`, zusage = hex(32);
+    const { nummer } = (await a.api(r, { method: "POST", fach: f, body: { zusage } })).daten; assert.match(nummer, /^\d{4}$/);
+    const g = `/api/briefkasten/raum/${nummer}`;
+    assert.equal((await a.api(r, { method: "PUT", fach: f, body: { pk: "QQ==", zufall: hex(32) } })).status, 409, "nothing opened before the guest has sent his key");
+    // two steps: first the commitment, then his key - a key sent along with the first call is ignored
+    const gast = (await a.api(g, { method: "POST", body: { pk: "R0FTVA==" } })).daten; assert.equal(gast.zusage, zusage);
+    assert.equal((await a.api(r, { fach: f })).daten.pk, null, "the key does not travel with the first call");
+    assert.equal((await a.api(r, { method: "PUT", fach: f, body: { pk: "QQ==", zufall: hex(32) } })).status, 409, "still nothing opened");
+    assert.equal((await a.api(g, { method: "PUT", gast: gast.gast, body: { pk: "R0FTVA==" } })).status, 200);
+    assert.equal((await a.api(g, { method: "PUT", gast: gast.gast, body: { pk: "QU5ERVJT" } })).status, 409, "his key can not be swapped either");
+    assert.equal((await a.api(g, { method: "POST", body: {} })).status, 404, "a second guest gets nothing");
+    assert.equal((await a.api(g, { gast: hex(16) })).status, 404); assert.equal((await a.api(g, { gast: gast.gast })).daten.pk, null);
+    assert.equal((await a.api(r, { fach: f })).daten.pk, "R0FTVA==");
+    assert.equal((await a.api(r, { method: "PUT", fach: f, body: { paket: "UEFLRVQ=" } })).status, 400);
+    const z = hex(32); assert.equal((await a.api(r, { method: "PUT", fach: f, body: { pk: "V0lSVA==", zufall: z } })).status, 200);
+    assert.equal((await a.api(r, { method: "PUT", fach: f, body: { pk: "QU5ERVJT", zufall: z } })).status, 409, "the key can not be swapped afterwards");
+    await a.api(r, { method: "PUT", fach: f, body: { paket: "UEFLRVQ=" } });
+    assert.deepEqual((await a.api(g, { gast: gast.gast })).daten, { pk: "V0lSVA==", zufall: z, paket: "UEFLRVQ=" });
+    assert.equal((await a.api(g, { method: "DELETE", gast: gast.gast })).status, 200);
+    assert.equal((await a.api(r, { fach: f })).status, 404);
+  } finally { a.zu(); }
+});
+
+test("Briefkasten: Ziffern raten wird gesperrt, nicht aber die Anmeldung", async () => {
+  const a = await aufbau({ FEHLER_MAX: "3" });
+  try {
+    const l = []; for (let i = 0; i < 4; i++) l.push((await a.api(`/api/briefkasten/raum/000${i}`, { method: "POST", body: { pk: "QQ==" } })).status);
+    assert.deepEqual(l, [404, 404, 404, 429]);
+    const { kennung } = await K.ableiten(HAUPT, "haupt"); assert.equal((await a.api("/api/anmelden", { method: "POST", body: { kennung } })).status, 200);
+  } finally { a.zu(); }
+});
+
+test("Briefkasten: nur die App-Adressen bekommen CORS, auch bei Fehlern", async () => {
+  const a = await aufbau();
+  try {
+    for (const o of ["https://localhost", "http://tauri.localhost", "https://lausiklauskn-png.github.io"]) assert.equal((await a.api("/api/briefkasten/faecher", { method: "OPTIONS", headers: { origin: o } })).kopf.get("access-control-allow-origin"), o);
+    const f = await a.api("/api/briefkasten/faecher", { method: "OPTIONS", headers: { origin: "https://example.test" } }); assert.equal(f.status, 403); assert.equal(f.kopf.get("access-control-allow-origin"), null);
+    assert.equal((await a.api("/api/briefkasten/faecher", { method: "POST", body: { kennung: hex(32) } })).kopf.get("access-control-allow-origin"), APP);
+    assert.equal((await a.api("/api/liste")).kopf.get("access-control-allow-origin"), null);
+  } finally { a.zu(); }
+});
+
+test("Briefkasten: Grenzen, beenden, zurückziehen, aufräumen", async () => {
+  const a = await aufbau({ BRIEFKASTEN_TEIL_KB: "1", BRIEFKASTEN_FAECHER: "3" });
+  try {
+    const f = await a.neuesFach(), p = `/api/briefkasten/${f.id}`;
+    assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: new Uint8Array(1025) })).status, 413);
+    const zwei = await a.neuesFach(), drei = await a.neuesFach(); assert.equal((await a.neuesFach()).fehler, "zu_viele");
+    assert.equal((await a.api(`/api/briefkasten/${zwei.id}`, { method: "DELETE", fach: zwei })).status, 200); assert.equal((await a.api(`/api/briefkasten/${zwei.id}`, { fach: zwei })).daten.fehler, "beendet"); assert.equal((await a.api(`/api/briefkasten/${zwei.id}/teil/${TEIL}`, { method: "PUT", fach: zwei, stand: 0, body: blob("x") })).status, 410);
+    await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("da") });
+    let l = (await a.api("/api/liste", { token: a.token })).daten.akteCodes; assert.equal(l.length, 1); assert.deepEqual([l[0].faecher, l[0].bytes], [2, 40]);
+    assert.equal(await a.server.aufraeumen(Date.now() + 399 * 86400000), 0);
+    assert.equal(await a.server.aufraeumen(Date.now() + 401 * 86400000), 3, "the note of the ended one goes too"); assert.equal((await a.api(p, { fach: f })).status, 404);
+    const vier = await a.neuesFach(); assert.equal(vier.status, 201);
+    assert.equal((await a.api("/api/codes/" + l[0].id, { method: "DELETE", token: a.token })).status, 200);
+    assert.equal((await a.api(`/api/briefkasten/${vier.id}`, { fach: vier })).status, 410); assert.equal((await a.neuesFach()).status, 403);
+    void drei;
+  } finally { a.zu(); }
+});
+
+test("Briefkasten: ein Lesefehler sieht nie wie „beendet“ aus, Ende lässt keinen Inhalt zurück", async () => {
+  const a = await aufbau();
+  try {
+    const f = await a.neuesFach(), p = `/api/briefkasten/${f.id}`; await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("da") });
+    const dir = path.join(a.daten, "briefkasten", fs.readdirSync(path.join(a.daten, "briefkasten"))[0]), meta = path.join(dir, "meta.json"), gut = fs.readFileSync(meta, "utf8");
+    fs.writeFileSync(meta, ""); assert.equal((await a.api(p, { fach: f })).status, 500);
+    fs.writeFileSync(meta, gut); assert.equal((await a.api(p, { fach: f })).status, 200);
+    assert.equal((await a.api(p, { method: "DELETE", fach: f })).status, 200); assert.deepEqual(fs.readdirSync(dir), ["meta.json"]);
+  } finally { a.zu(); }
+});
+
+test("Server: eine unsinnige Adresse nimmt ihn nicht mehr mit", async () => {
+  const a = await aufbau();
+  try {
+    const { port } = a.server.address();
+    const erste = await new Promise((ja, nein) => { const s = net.connect(port, "127.0.0.1", () => s.write("GET // HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")); let t = ""; s.on("data", (d) => { t += d; }); s.on("close", () => ja(t.split("\r\n")[0])); s.on("error", nein); s.setTimeout(5000, () => { s.destroy(); }); });
+    assert.match(erste, /^HTTP\/1\.1 [45]\d\d/); assert.equal((await a.api("/api/liste")).status, 401);
+  } finally { a.zu(); }
+});

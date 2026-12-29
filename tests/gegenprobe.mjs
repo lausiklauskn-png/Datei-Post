@@ -83,6 +83,27 @@ const FAELLE = [
     'teilenZeigen(code, "kimsync");', ";", "im Browser"],
   ["Kim-sync: Videos stehen in der normalen Dateiliste", "server.mjs",
     'if (!d || !d.fertig || d.art === "kimsync") continue;', "if (!d || !d.fertig) continue;", "Zugang bleibt"],
+  // Briefkasten (2026-12-29): the household book of two devices
+  ["Briefkasten: wer einen alten Stand hat, überschreibt", "briefkasten.mjs",
+    'if (stand !== erwartet) return antwort(res, 409, { fehler: "stand", stand });', ";", "Zähler schützt"],
+  ["Briefkasten: das Fach öffnet sich ohne Token", "briefkasten.mjs",
+    'if (!gleich(sha256(String(req.headers["x-fach-token"] || "")), m.token)) return { status: 403 };', ";", "ohne Fach-Token"],
+  ["Briefkasten: jeder Zugangscode legt ein Fach an", "briefkasten.mjs",
+    'if (!c || c.art !== "akte" || c.status !== "offen")', "if (!c)", "Zugang für Kim-sync"],
+  ["Briefkasten: der Schlüssel des Gasts reist mit dem ersten Aufruf", "briefkasten.mjs",
+    ["        await jsonKoerper(req);\n", "r.gast = zufall(16);"], ["        const bb = await jsonKoerper(req);\n", "r.gast = zufall(16); r.pkGast = bb.pk;"], "vier Ziffern"],
+  ["Briefkasten: Ziffern lassen sich durchprobieren", "briefkasten.mjs",
+    'if (sperre.gesperrt(schl)) return antwort(res, 429, { fehler: "gesperrt" });', ";", "Ziffern raten"],
+  ["Briefkasten: CORS erlaubt jede Herkunft", "briefkasten.mjs",
+    'if (o && bk.herkunft.includes(o)) { res.setHeader', "if (o) { res.setHeader", "App-Adressen"],
+  ["Briefkasten: ein Lesefehler sieht aus wie „nicht da“", "briefkasten.mjs",
+    'if (e.code === "ENOENT") return null; throw e; } return JSON.parse(t);', "return null; } try { return JSON.parse(t); } catch { return null; }", "Lesefehler"],
+  ["Briefkasten: beendet, aber der Inhalt bleibt liegen", "briefkasten.mjs",
+    'await fsp.rm(path.join(dir, "teile"), { recursive: true, force: true }); };', "};", "Lesefehler"],
+  ["Briefkasten: Aufräumen löscht nichts", "briefkasten.mjs",
+    "if (Date.parse(x.m.benutzt) + bk.tage * 86400 * 1000 <= jetzt)", "if (false)", "Grenzen"],
+  ["Server: eine unsinnige Adresse beendet ihn", "server.mjs",
+    'const url = new URL(req.url, "http://x").pathname;', 'let url; try { url = new URL(req.url, "http://x").pathname; } catch { return; }', "unsinnige Adresse"],
 ];
 
 let tot = 0;
