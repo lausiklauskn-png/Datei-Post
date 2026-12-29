@@ -100,6 +100,7 @@ export function platz(daten, cfg) {
 // ── server ──────────────────────────────────────────────────────────
 const TYPEN = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };
+const BEREICHE = ["kueche", "akten"];   // what an access may be used for: recipe apps, file apps
 const STATISCH = new Set(["index.html", "app.js", "krypto.js", "style.css", "icon.svg", "manifest.webmanifest", "assets/installieren.js"]);
 
 export function starten(cfg = einstellungen()) {
@@ -298,7 +299,7 @@ export function starten(cfg = einstellungen()) {
     return (await alleCodes()).find((c) => c.kh.startsWith(codeId)) || null;
   }
   const codeAussen = (c) => ({ id: c.kh.slice(0, 16), art: c.art, status: c.status, erstellt: c.erstellt,
-    abgeholt: c.abgeholt || null, benutzt: c.benutzt || null, codeHaupt: c.codeHaupt, dateiId: c.dateiId || null });
+    abgeholt: c.abgeholt || null, benutzt: c.benutzt || null, codeHaupt: c.codeHaupt, nameHaupt: c.nameHaupt || null, fuer: c.fuer || null, dateiId: c.dateiId || null });
 
   async function liste(res) {
     const codes = await alleCodes();
@@ -329,6 +330,8 @@ export function starten(cfg = einstellungen()) {
   async function codeAnlegen(req, res, art, dateiId) {
     const b = await jsonKoerper(req);
     if (!istHex(b.kennung, 64) || !istB64(b.codeHaupt)) return antwort(res, 400, { fehler: "code" });
+    if (b.nameHaupt !== undefined && !istB64(b.nameHaupt, 1024)) return antwort(res, 400, { fehler: "name" });   // whose access: readable with the master code only
+    if (b.fuer !== undefined && !(Array.isArray(b.fuer) && b.fuer.length && b.fuer.length <= BEREICHE.length && b.fuer.every((x) => BEREICHE.includes(x)))) return antwort(res, 400, { fehler: "fuer" });
     if (art === "abholen") {
       const d = await dateiLesen(dateiId);
       if (!d || !d.fertig) return antwort(res, 404, { fehler: "datei" });
@@ -336,7 +339,7 @@ export function starten(cfg = einstellungen()) {
     }
     const kh = sha256(b.kennung);
     if (fs.existsSync(codeDatei(cfg.daten, kh))) return antwort(res, 409, { fehler: "doppelt" });
-    const c = { art, status: "offen", erstellt: new Date().toISOString(), codeHaupt: b.codeHaupt,
+    const c = { art, status: "offen", erstellt: new Date().toISOString(), codeHaupt: b.codeHaupt, ...(b.nameHaupt ? { nameHaupt: b.nameHaupt } : {}), ...(b.fuer ? { fuer: b.fuer } : {}),
       dateiId: art === "abholen" ? dateiId : null, schluessel: art === "abholen" ? b.schluessel : null };
     await jsonSchreiben(codeDatei(cfg.daten, kh), c);
     antwort(res, 201, codeAussen({ ...c, kh }));

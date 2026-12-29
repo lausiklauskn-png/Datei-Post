@@ -223,3 +223,45 @@ test("Briefkasten: eine App nennt beim Anlegen ihre eigene Zahl an Tagen, höchs
     const g = path.join(a.daten, "briefkasten"); assert.deepEqual(fs.readdirSync(g).flatMap((d) => fs.readdirSync(path.join(g, d, "teile"))), []);
   } finally { Date.now = echt; a.zu(); }
 });
+
+test("Briefkasten: ein Fach, das bleibt, behält alles; beenden kann es nur, wer es angelegt hat", async () => {
+  const a = await aufbau(); const TAG = 86400000, echt = Date.now;
+  try {
+    const besitz = hex(32);
+    assert.equal((await a.neuesFach({ bleibt: true })).fehler, "besitz"); assert.equal((await a.neuesFach({ bleibt: true, besitz, teilTage: 7 })).status, 400);
+    const f = await a.neuesFach({ bleibt: true, besitz }), kurz = await a.neuesFach(), p = `/api/briefkasten/${f.id}`; assert.equal(f.status, 201);
+    const st = (await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("buch") })).daten.stand; await a.api(`/api/briefkasten/${kurz.id}/teil/${TEIL}`, { method: "PUT", fach: kurz, stand: 0, body: blob("bote") });
+    const dir = fs.readdirSync(path.join(a.daten, "briefkasten")).map((d) => path.join(a.daten, "briefkasten", d)).find((d) => JSON.parse(fs.readFileSync(path.join(d, "meta.json"), "utf8")).bleibt);
+    assert.ok(!fs.readFileSync(path.join(dir, "meta.json"), "utf8").includes(besitz));
+    fs.writeFileSync(path.join(dir, "teile", "halb.bin.tmp"), "x"); fs.writeFileSync(path.join(dir, "teile", `${TEIL}.${st - 1}.${echt() - 1000}.bin`), blob("davor"));   // what a power cut can leave behind
+    Date.now = () => echt() + 900 * TAG; await a.server.aufraeumen(Date.now());
+    assert.equal((await a.api(`${p}/teil/${TEIL}`, { fach: f })).bytes.toString().replace(/\.+$/, ""), "buch", "still there after years"); assert.equal(fs.readdirSync(path.join(dir, "teile")).length, 1, "leftovers are gone");
+    assert.equal((await a.api(`/api/briefkasten/${kurz.id}`, { fach: kurz })).status, 404);
+    Date.now = echt;
+    const nein = await a.api(p, { method: "DELETE", fach: f }); assert.equal(nein.status, 403); assert.equal(nein.daten.fehler, "besitz");
+    assert.equal((await a.api(p, { method: "DELETE", fach: f, headers: { "x-fach-besitz": hex(32) } })).status, 403); assert.equal((await a.api(p, { fach: f })).status, 200);
+    const l = (await a.api("/api/liste", { token: a.token })).daten.akteCodes; assert.equal(l[0].bleiben, 1);
+    assert.equal((await a.api(p, { method: "DELETE", fach: f, headers: { "x-fach-besitz": besitz } })).status, 200); assert.equal((await a.api(p, { fach: f })).status, 410);
+  } finally { Date.now = echt; a.zu(); }
+});
+
+test("Briefkasten: eine Person hat zusammen nur so viel Platz, und ihr Name ist nur verschlüsselt da", async () => {
+  const a = await aufbau({ BRIEFKASTEN_ZUGANG_MB: String(300 / 1024 / 1024) });
+  try {
+    const f = await a.neuesFach(), g = await a.neuesFach(), lege = (x, n) => a.api(`/api/briefkasten/${x.id}/teil/${n}`, { method: "PUT", fach: x, stand: 0, body: new Uint8Array(120) });
+    assert.equal((await lege(f, TEIL)).status, 200); assert.equal((await lege(g, TEIL)).status, 200); const drei = await lege(g, "cd".repeat(16)); assert.equal(drei.status, 507); assert.equal(drei.daten.fehler, "voll");
+    const neu = (nameHaupt) => a.api("/api/akte-codes", { method: "POST", token: a.token, body: { kennung: hex(32), codeHaupt: "QUJD", nameHaupt } });
+    assert.equal((await neu("<b>")).status, 400); assert.equal((await neu("TmFtZQ==")).status, 201); assert.deepEqual((await a.api("/api/liste", { token: a.token })).daten.akteCodes.map((c) => c.nameHaupt).sort(), ["TmFtZQ==", null]);
+  } finally { a.zu(); }
+});
+
+test("Briefkasten: ein Zugang für die Rezepte öffnet kein Fach für die Akten", async () => {
+  const a = await aufbau();
+  try {
+    const zugang = async (fuer) => { const kennung = hex(32); const r = await a.api("/api/akte-codes", { method: "POST", token: a.token, body: { kennung, codeHaupt: "QUJD", fuer } }); return { status: r.status, kennung }; };
+    for (const x of [[], ["alles"], "kueche", ["kueche", "akten", "kueche"]]) assert.equal((await zugang(x)).status, 400, JSON.stringify(x));
+    const nur = await zugang(["kueche"]), beide = await zugang(["kueche", "akten"]), fach = async (z, bereich) => { const r = await a.api("/api/briefkasten/faecher", { method: "POST", body: { kennung: z.kennung, fach: hex(16), token: hex(32), bereich } }); return r.status === 201 ? "ja" : r.daten.fehler; };
+    assert.deepEqual([await fach(nur, "kueche"), await fach(nur, "akten"), await fach(nur, undefined), await fach(beide, "akten"), await fach(beide, "kueche")], ["ja", "bereich", "bereich", "ja", "ja"]);
+    assert.equal((await a.neuesFach()).status, 201, "an access from before opens everything");
+  } finally { a.zu(); }
+});

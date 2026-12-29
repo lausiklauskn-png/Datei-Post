@@ -10,7 +10,7 @@ Läuft als Container `datei-post` hinter Caddy (`dateien.family-projekt.de`).
 
 ```bash
 npm install --no-save playwright-core && npm test
-node tests/gegenprobe.mjs      # 33 Fälle, jeder muss rot werden — mit dem richtigen Namen
+node tests/gegenprobe.mjs      # 58 Fälle, jeder muss rot werden — mit dem richtigen Namen
 ```
 
 ## Was hier leicht kaputtgeht
@@ -58,6 +58,11 @@ node tests/gegenprobe.mjs      # 33 Fälle, jeder muss rot werden — mit dem ri
   **Ausnahme Mein Rezeptbuch: 15 Tage** (Klaus 2026-12-29: „da kann es ruhig 15 Tage drauf liegen“): die App nennt die Zahl beim Anlegen des Fachs (`teilTage`),
   höchstens `BRIEFKASTEN_TEIL_TAGE_MAX` (15). Alles andere bleibt bei sieben.
   Der Text in den Datenschutzerklärungen nennt diese Fristen: nie verlängern, ohne ihn zu ändern.
+- **Personen zulassen** (Klaus 2026-12-29: „das Rezeptbuch und Mixarium von Privatakte und Familienakte getrennt“): ein Zugang der Art `akte` trägt den Namen
+  (nur mit dem Hauptcode lesbar, `nameHaupt`) und gilt für EINEN Bereich (`fuer`: `kueche` oder `akten`); die Apps nennen beim Anlegen eines Fachs ihren `bereich`. Zugänge von vorher haben kein
+  `fuer` und öffnen alles. Weitergegeben wird ein Link `#einladung=CODE` (`&fuer=akten` nur für den Text der Seite). Ein Zugang gibt eigenen, leeren Platz, nie einen Blick auf andere.
+- **Fächer, die bleiben** (`bleibt`, die gemeinsamen Rezeptbücher): kein Verfall, für alle beenden nur mit dem Besitz-Schlüssel dessen, der es angelegt hat (`x-fach-besitz`).
+  Wird der Zugang entzogen, gehen auch sie. Je Person zusammen höchstens `BRIEFKASTEN_ZUGANG_MB` (3000). Der eigene Satz in der Datenschutzerklärung der Apps braucht Klaus' Ja, bevor eine App es anbietet.
 - **Zwei Riegel decken einander:** eine gewöhnliche Datei hat kein `ablauf`, also
   gilt sie schon über `ksAbgelaufen` als abgelaufen. Ein Gegenprobe-Fall, der nur
   die Art-Prüfung wegnahm, war **blind** — Fall 27 nimmt beide zugleich.
