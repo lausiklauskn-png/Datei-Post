@@ -18,7 +18,7 @@ test("im Browser: hochladen, Code teilen, abholen, verbraucht, abgeben", { skip:
   const server = starten(einstellungen({ DATEN: daten }));
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const basis = `http://127.0.0.1:${server.address().port}/`;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
   t.after(async () => { await browser.close(); server.close(); fs.rmSync(daten, { recursive: true, force: true }); });
 
   const fehler = [];
@@ -97,6 +97,19 @@ test("im Browser: hochladen, Code teilen, abholen, verbraucht, abgeben", { skip:
   await ich.click("#teilen-zu");
   await ich.waitForFunction(() => /Zugang vom/.test(document.querySelector("#kimsync-liste").textContent), null, { timeout: 30000 });
 
+  // ── a person gets in (2026-12-29): name, invitation as ONE link, the page behind it
+  await ich.fill("#person-name", "Erika <i>Muster</i>"); await ich.click("#person-neu button");
+  await ich.waitForFunction(() => /Einladung für/.test(document.querySelector("#teilen-titel").textContent) && !document.querySelector("#teilen").hidden, null, { timeout: 60000 });
+  const pcode = (await ich.textContent("#teilen-code")).trim(), ptext = decodeURIComponent((await ich.getAttribute("#teilen-wa", "href")).split("text=")[1]);
+  assert.ok(ptext.includes(`${basis}#einladung=${pcode}`), "die Einladung ist ein Link");
+  await ich.waitForFunction(() => document.querySelector("#akte-liste b")?.textContent === "Erika <i>Muster</i>", null, { timeout: 30000 });
+  const eingeladen = await neueSeite(); await eingeladen.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: basis.replace(/\/$/, "") });
+  assert.match(await ich.textContent("#akte-liste"), /Rezeptbuch und Mixarium/); assert.ok(!/Akte/.test(ptext), "eine Einladung für die Rezepte nennt die Akten nicht");
+  await eingeladen.goto(`${basis}#einladung=${pcode}`); assert.equal(await eingeladen.textContent("#einladung-code"), pcode); assert.equal(new URL(eingeladen.url()).hash, "");
+  await eingeladen.click("#einladung-kopie"); await eingeladen.waitForFunction(() => /Kopiert/.test(document.querySelector("#meldung").textContent)); assert.equal(await eingeladen.evaluate(() => navigator.clipboard.readText()), `${basis}#einladung=${pcode}`);
+  assert.ok(await eingeladen.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "390 px ohne Überlauf"); assert.ok(!/Akte/.test(await eingeladen.innerText("#einladung")));
+  await eingeladen.screenshot({ path: process.env.FOTO || path.join(daten, "einladung.png") });
+
   // the refused second pickup (410) is logged by the browser itself — expected
   const echt = fehler.filter((f) => !/status of 410/.test(f));
   assert.deepEqual(echt, [], "Fehler in der Konsole (CSP?)");
@@ -112,7 +125,7 @@ test("im Browser: E-Mail-Weg wird einmal gewählt und gemerkt", { skip: !chromiu
   const server = starten(einstellungen({ DATEN: daten }));
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const basis = `http://127.0.0.1:${server.address().port}/`;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
   t.after(async () => { await browser.close(); server.close(); fs.rmSync(daten, { recursive: true, force: true }); });
 
   const ctx = await browser.newContext({ viewport: { width: 390, height: 800 } });

@@ -106,17 +106,38 @@ const FAELLE = [
   ["Briefkasten: beendet, aber der Inhalt bleibt liegen", "briefkasten.mjs",
     'await fsp.rm(path.join(dir, "teile"), { recursive: true, force: true }); };', "};", "Lesefehler"],
   ["Briefkasten: Aufräumen löscht nichts", "briefkasten.mjs",
-    "if (Date.parse(x.m.benutzt) + bk.tage * 86400 * 1000 <= jetzt)", "if (false)", "Grenzen"],
+    "if (!(x.m.bleibt && !x.m.ende) && Date.parse(x.m.benutzt) + bk.tage * 86400 * 1000 <= jetzt)", "if (false)", "Grenzen"],
   ["Briefkasten: auf die volle Platte wird weiter geschrieben", "briefkasten.mjs",
-    "if (voll() || (await groesse(alle)) + n > bk.fachMax)", "if ((await groesse(alle)) + n > bk.fachMax)", "Platte voll"],
+    "if (voll() || (await groesse(alle)) + n > bk.fachMax ||", "if ((await groesse(alle)) + n > bk.fachMax ||", "Platte voll"],
   ["Briefkasten: Abgelaufenes wird bis zum Aufräumen ausgeliefert", "briefkasten.mjs",
     "if (!m || (await teilZeit(dir, f, m)) + frist <= Date.now()) continue;", "if (!m) continue;", "sieben Tagen"],
   ["Briefkasten: Abgelaufenes bleibt auf der Platte", "briefkasten.mjs",
-    "+ teilFrist(x.m) <= jetzt) await fsp.rm(p, { force: true });", "+ teilFrist(x.m) <= jetzt) ;", "sieben Tagen"],
+     ": teilFrist(x.m)) <= jetzt) await fsp.rm(p, { force: true });", ": teilFrist(x.m)) <= jetzt) ;", "sieben Tagen"],
   ["Briefkasten: die Zahl der App wird nicht gemerkt", "briefkasten.mjs",
     "...(tage ? { teilTage: tage } : {}), ", "", "nennt beim Anlegen"],
   ["Briefkasten: eine App bekommt beliebig viele Tage", "briefkasten.mjs",
     "tage <= bk.teilTageMax)", "true)", "nennt beim Anlegen"],
+  // people and shared books (2026-12-29)
+  ["Briefkasten: auch ein Fach, das bleibt, wird aufgeräumt", "briefkasten.mjs",
+    "if (!(x.m.bleibt && !x.m.ende) && ", "if (", "das bleibt"],
+  ["Briefkasten: in einem Fach, das bleibt, verfallen die Teile", "briefkasten.mjs",
+    "m?.bleibt ? Infinity : ", "", "das bleibt"],
+  ["Briefkasten: jeder darf die gemeinsamen Bücher für alle beenden", "briefkasten.mjs",
+    'if (!unter && req.method === "DELETE" && f.m.bleibt && ', 'if (false && ', "das bleibt"],
+  ["Briefkasten: mit dem Zugang für die Rezepte geht auch ein Fach für die Akten auf", "briefkasten.mjs",
+    'if (Array.isArray(c.fuer) && !c.fuer.includes(b.bereich)) return antwort(res, 403, { fehler: "bereich" });', "", "kein Fach für die Akten"],
+  ["Briefkasten: eigene Codes lassen sich durchprobieren", "briefkasten.mjs",
+    'if (tuer && f.status) sperre.fehler(versuch);', "", "Raten wird gesperrt"],
+  ["Briefkasten: eine Tür antwortet auch auf dem gewöhnlichen Weg", "briefkasten.mjs",
+    "if (!m || !!m.tuer !== tuer) return", "if (!m) return", "Raten wird gesperrt"],
+  ["Briefkasten: Reste bleiben ewig liegen", "briefkasten.mjs",
+    "(rest ? Math.min(teilFrist(x.m), 86400 * 1000) : teilFrist(x.m))", "teilFrist(x.m)", "das bleibt"],
+  ["Briefkasten: eine Person füllt den ganzen Server", "briefkasten.mjs",
+    " || summe.n + n > bk.zugangMax", "", "so viel Platz"],
+  ["der Name einer Person geht ungeprüft hinein", "server.mjs",
+    "if (b.nameHaupt !== undefined && !istB64(b.nameHaupt, 1024))", "if (false)", "so viel Platz"],
+  ["die Einladung zeigt keinen Code", "public/app.js",
+    '$("#einladung-code").textContent = code;', "", "im Browser: hochladen"],
   ["Server: eine unsinnige Adresse beendet ihn", "server.mjs",
     'const url = new URL(req.url, "http://x").pathname;', 'let url; try { url = new URL(req.url, "http://x").pathname; } catch { return; }', "unsinnige Adresse"],
 ];
@@ -132,8 +153,10 @@ for (const [name, datei, anker] of FAELLE) {
 if (process.env.NUR_ANKER) { console.log(`${FAELLE.length} Anker · ${tot} tot`); process.exit(tot ? 1 : 0); }
 
 let kopie = "";
-const lauf = () => {
-  try { execFileSync("node", ["--test", "--test-reporter=tap", "tests/*.test.mjs"], { cwd: kopie, stdio: "pipe", encoding: "utf8" }); return ""; }
+// only the file that holds the expected test: the whole set takes a minute per case
+const reiheVon = (erwartet) => fs.readdirSync(path.join(WURZEL, "tests")).filter((f) => f.endsWith(".test.mjs") && fs.readFileSync(path.join(WURZEL, "tests", f), "utf8").split("\n").some((z) => z.startsWith("test(") && z.includes(erwartet))).map((f) => "tests/" + f);
+const lauf = (erwartet) => {
+  try { execFileSync("node", ["--test", "--test-force-exit", "--test-reporter=tap", ...reiheVon(erwartet)], { cwd: kopie, stdio: "pipe", encoding: "utf8" }); return ""; }
   catch (e) { return String(e.stdout || ""); }
 };
 let gefangen = 0, blind = 0, falsch = 0;
@@ -147,7 +170,7 @@ for (const [name, datei, anker, ersatz, erwartet] of FAELLE) {
   let text = fs.readFileSync(ziel, "utf8");
   liste(anker).forEach((a, i) => { text = text.replace(a, liste(ersatz)[i]); });
   fs.writeFileSync(ziel, text);
-  const aus = lauf();
+  const aus = lauf(erwartet);
   const rot = aus.split("\n").filter((z) => /^not ok \d+ - /.test(z)).map((z) => z.replace(/^not ok \d+ - /, ""));
   if (!rot.length) { console.log(`✗ BLIND: ${name}`); blind++; }
   else if (!rot.some((r) => r.includes(erwartet))) { console.log(`✗ ROT AUS FALSCHEM GRUND: ${name} → ${rot.join(" | ")}`); falsch++; }

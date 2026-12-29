@@ -33,7 +33,7 @@ function fortschritt(text, wert) {
   $("#fortschritt-balken").value = wert ?? 0;
 }
 function zeige(id) {
-  for (const s of ["start", "abholen", "hochladen", "haupt"]) $("#" + s).hidden = s !== id;
+  for (const s of ["start", "abholen", "hochladen", "einladung", "haupt"]) $("#" + s).hidden = s !== id;
   melden("");
 }
 const FEHLER = {
@@ -93,19 +93,22 @@ async function verschluesseltHochladen(datei, { schluesselHaupt, uploadKennung, 
 }
 
 // ── share panel ────────────────────────────────────────────────────
-function teilenZeigen(code, art) {
-  const link = `${location.origin}${location.pathname}#${art}=${code}`;
+// The link says for which apps it is ("&fuer=akten"), so that the page behind it names the right ones; what counts is what the server noted.
+const einladungsLink = (code, akten) => `${location.origin}${location.pathname}#einladung=${code}${akten ? "&fuer=akten" : ""}`;
+const appsText = (akten) => akten ? "Familienakte und Private Akte" : "Mein Rezeptbuch und Mein Mixarium";
+function teilenZeigen(code, art, name = "", akten = false) {
+  const link = art === "akte" ? einladungsLink(code, akten) : `${location.origin}${location.pathname}#${art}=${code}`;
   const text = art === "akte"
-    ? `Zugang für den Abgleich in der Privaten Akte:\nZugangscode: ${code}\n\nIm Portemonnaie unter Konto → „Handy und Tablet abgleichen" eintragen.`
+    ? `${name ? `Hallo ${name}, ` : ""}${name ? "hier" : "Hier"} ist deine Einladung, um deine eigenen Geräte abzugleichen (${appsText(akten)}):\n${link}\n\nWie es geht, steht hinter dem Link. Bitte nicht weitergeben.`
     : art === "kimsync"
     ? `Zugang für große Videos in Kim-sync:\nServer: ${location.origin}\nZugangscode: ${code}\n\nIn Kim-sync unter Einstellungen → „Große Videos" eintragen.`
     : art === "abholen"
     ? `Hier ist eine Datei für dich:\n${link}\n\nCode: ${code}\nDer Code gilt für ein Mal.`
     : `Hier kannst du mir eine Datei schicken:\n${link}\n\nCode: ${code}\nDer Code gilt für eine Datei.`;
-  $("#teilen-titel").textContent = art === "akte" ? "Zugang für die Private Akte" : art === "kimsync" ? "Zugang für Kim-sync" : art === "abholen" ? "Code zum Abholen" : "Code zum Abgeben";
+  $("#teilen-titel").textContent = art === "akte" ? (name ? `Einladung für ${name}` : "Einladung zum Abgleich") : art === "kimsync" ? "Zugang für Kim-sync" : art === "abholen" ? "Code zum Abholen" : "Code zum Abgeben";
   $("#teilen-code").textContent = code;
   $("#teilen-hinweis").textContent = art === "akte"
-    ? "Einmal auf dem ersten Gerät eintragen: Private Akte → Portemonnaie → Konto → „Handy und Tablet abgleichen“. Das zweite Gerät braucht ihn nicht."
+    ? "Schick der Person diese Einladung. Sie trägt sie einmal auf ihrem ersten Gerät ein; das zweite verbindet sie mit vier Ziffern. Der Zugang gilt, bis du ihn zurückziehst."
     : art === "kimsync"
     ? `In Kim-sync unter Einstellungen → „Große Videos" eintragen: Server ${location.origin} und diesen Code. Er gilt, bis du ihn zurückziehst.`
     : art === "abholen"
@@ -332,16 +335,21 @@ $("#kimsync-code-neu").addEventListener("click", async () => {
     await listeZeichnen();
   } catch (e) { fortschritt(null); melden(e.message, "fehler"); }
 });
-$("#akte-code-neu").addEventListener("click", async () => {
+$("#person-neu").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const knopf = ev.submitter, name = $("#person-name").value.trim(), fuer = [$("[name=person-fuer]:checked").value]; if (!name) return;
+  if (knopf) knopf.disabled = true;   // twice tapped would be two accesses
   try {
     fortschritt("Zugang wird erzeugt …", 0);
     const code = K.neuerCode();
     const { kennung } = await K.ableiten(K.normalisiereCode(code), "akte");
-    await api("/api/akte-codes", { method: "POST", body: { kennung, codeHaupt: await K.textEinpacken(code, sitzung.schluessel, "code") } });
+    await api("/api/akte-codes", { method: "POST", body: { kennung, codeHaupt: await K.textEinpacken(code, sitzung.schluessel, "code"), fuer, nameHaupt: await K.textEinpacken(name, sitzung.schluessel, "name") } });
     fortschritt(null);
-    teilenZeigen(code, "akte");
+    $("#person-neu").reset();
+    teilenZeigen(code, "akte", name, fuer.includes("akten"));
     await listeZeichnen();
   } catch (e) { fortschritt(null); melden(e.message, "fehler"); }
+  finally { if (knopf) knopf.disabled = false; }
 });
 $("#upload-code-neu").addEventListener("click", async () => {
   try {
@@ -446,16 +454,17 @@ async function listeZeichnen() {
 
   const ak = $("#akte-liste"); ak.replaceChildren();
   const az = daten.akteCodes || [];
-  if (!az.length) ak.append(el("li", { class: "info" }, "Kein Zugang."));
+  if (!az.length) ak.append(el("li", { class: "info" }, "Noch niemand."));
   for (const c of az) {
-    ak.append(el("li", {}, `Zugang vom ${datum(c.erstellt)} · ${c.faecher ? "in Benutzung, " + groesse(c.bytes) : "noch nicht benutzt"} `,
+    const name = c.nameHaupt ? await K.textAuspacken(c.nameHaupt, sitzung.schluessel, "name").catch(() => "") : "";
+    ak.append(el("li", {}, el("b", {}, name || "Ohne Namen"), ` · ${!c.fuer ? "alle Apps" : c.fuer.includes("akten") ? "Akten" : "Rezeptbuch und Mixarium"} · seit ${datum(c.erstellt)} · ${c.faecher ? groesse(c.bytes) + (c.bleiben ? `, ${c.bleiben} × gemeinsame Bücher` : "") : "noch nicht benutzt"} `,
       el("button", { onclick: async () => {
-        try { teilenZeigen(await K.textAuspacken(c.codeHaupt, sitzung.schluessel, "code"), "akte"); } catch (e) { melden(e.message, "fehler"); }
-      } }, "zeigen"), " ",
+        try { teilenZeigen(await K.textAuspacken(c.codeHaupt, sitzung.schluessel, "code"), "akte", name, !c.fuer || c.fuer.includes("akten")); } catch (e) { melden(e.message, "fehler"); }
+      } }, "Einladung zeigen"), " ",
       el("button", { onclick: async () => {
-        if (!confirm("Diesen Zugang zurückziehen? Der Abgleich damit endet. Die Buchungen bleiben auf den Geräten.")) return;
+        if (!confirm(`${name || "Diesen Zugang"} nicht mehr zulassen? Der Abgleich damit endet${c.bleiben ? ", und die gemeinsamen Bücher dieses Zugangs verschwinden vom Server, für alle, die sie benutzen" : ""}. Was auf den Geräten ist, bleibt dort.`)) return;
         try { await api("/api/codes/" + c.id, { method: "DELETE" }); await listeZeichnen(); } catch (e) { melden(e.message, "fehler"); }
-      } }, "zurückziehen")));
+      } }, "nicht mehr zulassen")));
   }
 }
 
@@ -466,10 +475,18 @@ for (const b of document.querySelectorAll(".zurueck")) b.onclick = () => zeige("
 
 // The code rides in the #fragment: browsers never send it to the server.
 function ausAdresse() {
-  const m = location.hash.match(/^#(abholen|hochladen)=([A-Za-z0-9-]+)$/);
+  const m = location.hash.match(/^#(abholen|hochladen|einladung)=([A-Za-z0-9-]+)(&fuer=akten)?$/);
   if (!m) return;
   zeige(m[1]);
-  $(`#${m[1]}-code`).value = m[2];
+  if (m[1] === "einladung") {
+    const roh = K.normalisiereCode(m[2]), code = roh ? K.formatiereCode(roh) : "";
+    $("#einladung-code").textContent = code; $("#einladung-apps").textContent = appsText(!!m[3]); $("#einladung-akten").hidden = !m[3]; $("#einladung-kopie").hidden = !code;
+    if (!code) melden("Diese Einladung ist nicht vollständig. Bitte den ganzen Link öffnen.", "fehler");
+    $("#einladung-kopie").onclick = async () => {
+      try { await navigator.clipboard.writeText(einladungsLink(code, !!m[3])); melden("Kopiert. Jetzt in der App einfügen.", "gut"); }
+      catch { melden("Kopieren ging nicht. Bitte den Code oben in der App eintippen.", "fehler"); }
+    };
+  } else $(`#${m[1]}-code`).value = m[2];
   history.replaceState(null, "", location.pathname); // keep it out of the history list
 }
 ausAdresse();

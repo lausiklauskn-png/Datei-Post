@@ -56,6 +56,21 @@
     <button class="zurueck">← zurück</button>
   </section>
 
+  <!-- an invitation: opened from a link, tells how to use it in the apps -->
+  <section id="einladung" class="karte" hidden>
+    <h2>👋 Du bist eingeladen</h2>
+    <p>Damit gleichst du deine eigenen Geräte miteinander ab, in <b id="einladung-apps"></b>. Es ist dein eigener Platz auf dem Server, nur deine Geräte können ihn lesen.</p>
+    <p class="code-gross" id="einladung-code"></p>
+    <button id="einladung-kopie" class="gross">Einladung kopieren</button>
+    <ol class="klein">
+      <li>In der App die Einstellungen öffnen und „Mit anderen Geräten abgleichen“ wählen<span id="einladung-akten"> (in den Akten steht es im Portemonnaie)</span>.</li>
+      <li>„Hier beginnen“ antippen und die kopierte Einladung bei „Zugangscode“ einfügen.</li>
+      <li>Das zweite Gerät verbindest du danach mit vier Ziffern.</li>
+    </ol>
+    <p class="klein">Die Einladung ist nur für dich. Gib sie nicht weiter.</p>
+    <button class="zurueck">← zurück</button>
+  </section>
+
   <section id="haupt" class="karte" hidden>
     <div class="zeile">
       <h2>🔑 Meine Dateien</h2>
@@ -75,9 +90,14 @@
     <p class="klein">Kim-sync legt Videos über 20 MB verschlüsselt hier ab. Ein <b>Zugang</b> gilt für viele Videos, bis du ihn zurückziehst. Die Videos werden nach <b id="ks-tage">14</b> Tagen gelöscht. Der Server kennt weder Namen noch Schlüssel.</p>
     <button id="kimsync-code-neu">🎞 Zugang für Kim-sync erzeugen</button>
     <ul id="kimsync-liste" class="liste"></ul>
-    <h3 class="klein-kopf">Private Akte: Handy und Tablet abgleichen</h3>
-    <p class="klein">Mit einem <b>Zugang</b> gleicht das Portemonnaie der Privaten Akte zwischen den Geräten einer Person ab. Für jede Person einen eigenen Zugang erzeugen. Der Server sieht nur Verschlüsseltes.</p>
-    <button id="akte-code-neu">📒 Zugang für die Private Akte erzeugen</button>
+    <h3 class="klein-kopf">Abgleich der Apps: Personen</h3>
+    <p class="klein">Wer hier zugelassen ist, bekommt einen eigenen, leeren Platz für den Abgleich seiner Geräte. Niemand sieht damit etwas von anderen, auch nichts von dir. Für jede Person ein eigener Zugang; Rezepte und Akten sind getrennt, wer beides braucht, bekommt zwei Einladungen. Der Server sieht nur Verschlüsseltes; was abgeglichen wird, ist nach wenigen Tagen wieder weg. Nur gemeinsame Rezeptbücher bleiben liegen.</p>
+    <form id="person-neu" autocomplete="off">
+      <label>Name der Person <input id="person-name" maxlength="40" required></label>
+      <label class="wahl"><input type="radio" name="person-fuer" value="kueche" checked> für Rezeptbuch und Mixarium</label>
+      <label class="wahl"><input type="radio" name="person-fuer" value="akten"> für Familienakte und Private Akte</label>
+      <button type="submit">👤 Person zulassen</button>
+    </form>
     <ul id="akte-liste" class="liste"></ul>
   </section>
 
