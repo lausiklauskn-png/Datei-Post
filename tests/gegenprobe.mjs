@@ -1,6 +1,7 @@
 // Gegenprobe: builds a fault into a THROWAWAY copy and demands that the
 // named test turns red. A guard nobody has seen fail is just a green tick.
 //   node tests/gegenprobe.mjs          all cases
+//   NUR_FALL=Briefkasten node tests/gegenprobe.mjs   only the cases whose name contains it
 //   NUR_ANKER=1 node tests/gegenprobe.mjs   only check every anchor hits exactly once
 import fs from "node:fs";
 import os from "node:os";
@@ -127,6 +128,7 @@ const lauf = () => {
 };
 let gefangen = 0, blind = 0, falsch = 0;
 for (const [name, datei, anker, ersatz, erwartet] of FAELLE) {
+  if (process.env.NUR_FALL && !name.includes(process.env.NUR_FALL)) continue;
   // a fresh throwaway copy per case; node_modules is linked, never copied
   kopie = fs.mkdtempSync(path.join(os.tmpdir(), "dp-gegenprobe-"));
   fs.cpSync(WURZEL, kopie, { recursive: true, filter: (p) => !/\/(\.git|node_modules)(\/|$)/.test(p.slice(WURZEL.length)) });
