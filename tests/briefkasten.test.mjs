@@ -18,7 +18,7 @@ const kennungVon = async (code) => { if (!kennungen.has(code)) kennungen.set(cod
 async function aufbau(env = {}) {
   const daten = fs.mkdtempSync(path.join(os.tmpdir(), "datei-post-bk-"));
   await hauptcodeSetzen(daten, HAUPT);
-  const server = starten(einstellungen({ DATEN: daten, ...env }));
+  const cfg = einstellungen({ DATEN: daten, ...env }), server = starten(cfg);
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const basis = `http://127.0.0.1:${server.address().port}`;
   const api = async (pfad, { method = "GET", body, headers = {}, token, fach, stand, gast } = {}) => {
@@ -37,7 +37,7 @@ async function aufbau(env = {}) {
   const code = K.neuerCode();
   assert.equal((await api("/api/akte-codes", { method: "POST", token, body: { kennung: await kennungVon(code), codeHaupt: "QUJD" } })).status, 201);
   const neuesFach = async () => { const f = { id: hex(16), token: hex(32) }; const r = await api("/api/briefkasten/faecher", { method: "POST", body: { kennung: await kennungVon(code), fach: f.id, token: f.token } }); return { ...f, status: r.status, fehler: r.daten.fehler }; };
-  return { daten, api, server, token, code, neuesFach, zu: () => { server.close(); fs.rmSync(daten, { recursive: true, force: true }); } };
+  return { daten, api, cfg, server, token, code, neuesFach, zu: () => { server.close(); fs.rmSync(daten, { recursive: true, force: true }); } };
 }
 const TEIL = "ab".repeat(16), blob = (t) => new TextEncoder().encode(t.padEnd(40, "."));
 
@@ -181,5 +181,15 @@ test("Briefkasten: ein einzelner Teil geht nur mit dem gelesenen Zähler weg (Bi
     assert.deepEqual((await a.api(p, { fach: f })).daten, { teile: {} });
     assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "DELETE", fach: f, stand: n })).status, 200);
     assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("wieder") })).daten.stand > n, true, "nie wieder derselbe Zähler");
+  } finally { a.zu(); }
+});
+
+test("Briefkasten: ist die Platte voll, wird auch kein Teil mehr geschrieben", async () => {
+  const a = await aufbau();
+  try {
+    const f = await a.neuesFach(), p = `/api/briefkasten/${f.id}/teil/${TEIL}`; const st = (await a.api(p, { method: "PUT", fach: f, stand: 0, body: blob("vorher") })).daten.stand;
+    a.cfg.platzGrenze = 0;   // the same check as for every other upload: full from 95 % on
+    const neu = await a.api(p, { method: "PUT", fach: f, stand: st, body: blob("nachher") }); assert.equal(neu.status, 507); assert.equal(neu.daten.fehler, "voll");
+    assert.equal((await a.neuesFach()).status, 507); assert.equal((await a.api(p, { fach: f })).bytes.toString().replace(/\.+$/, ""), "vorher", "what is there stays readable");
   } finally { a.zu(); }
 });

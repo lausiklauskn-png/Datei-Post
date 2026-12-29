@@ -107,6 +107,8 @@ const FAELLE = [
     'await fsp.rm(path.join(dir, "teile"), { recursive: true, force: true }); };', "};", "Lesefehler"],
   ["Briefkasten: Aufräumen löscht nichts", "briefkasten.mjs",
     "if (Date.parse(x.m.benutzt) + bk.tage * 86400 * 1000 <= jetzt)", "if (false)", "Grenzen"],
+  ["Briefkasten: auf die volle Platte wird weiter geschrieben", "briefkasten.mjs",
+    "if (voll() || (await groesse(alle)) + n > bk.fachMax)", "if ((await groesse(alle)) + n > bk.fachMax)", "Platte voll"],
   ["Server: eine unsinnige Adresse beendet ihn", "server.mjs",
     'const url = new URL(req.url, "http://x").pathname;', 'let url; try { url = new URL(req.url, "http://x").pathname; } catch { return; }', "unsinnige Adresse"],
 ];
