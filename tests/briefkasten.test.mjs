@@ -36,7 +36,7 @@ async function aufbau(env = {}) {
   const token = (await api("/api/anmelden", { method: "POST", body: { kennung } })).daten.token;
   const code = K.neuerCode();
   assert.equal((await api("/api/akte-codes", { method: "POST", token, body: { kennung: await kennungVon(code), codeHaupt: "QUJD" } })).status, 201);
-  const neuesFach = async () => { const f = { id: hex(16), token: hex(32) }; const r = await api("/api/briefkasten/faecher", { method: "POST", body: { kennung: await kennungVon(code), fach: f.id, token: f.token } }); return { ...f, status: r.status, fehler: r.daten.fehler }; };
+  const neuesFach = async (mehr = {}) => { const f = { id: hex(16), token: hex(32) }; const r = await api("/api/briefkasten/faecher", { method: "POST", body: { kennung: await kennungVon(code), fach: f.id, token: f.token, ...mehr } }); return { ...f, status: r.status, fehler: r.daten.fehler }; };
   return { daten, api, cfg, server, token, code, neuesFach, zu: () => { server.close(); fs.rmSync(daten, { recursive: true, force: true }); } };
 }
 const TEIL = "ab".repeat(16), blob = (t) => new TextEncoder().encode(t.padEnd(40, "."));
@@ -192,4 +192,34 @@ test("Briefkasten: ist die Platte voll, wird auch kein Teil mehr geschrieben", a
     const neu = await a.api(p, { method: "PUT", fach: f, stand: st, body: blob("nachher") }); assert.equal(neu.status, 507); assert.equal(neu.daten.fehler, "voll");
     assert.equal((await a.neuesFach()).status, 507); assert.equal((await a.api(p, { fach: f })).bytes.toString().replace(/\.+$/, ""), "vorher", "what is there stays readable");
   } finally { a.zu(); }
+});
+
+test("Briefkasten: jeder Teil ist nach sieben Tagen weg, das Fach bleibt", async () => {
+  const a = await aufbau(); const TAG = 86400000, echt = Date.now;
+  try {
+    const f = await a.neuesFach(), p = `/api/briefkasten/${f.id}`, ZWEI = "cd".repeat(16), DREI = "ef".repeat(16), lege = (n, stand, t) => a.api(`${p}/teil/${n}`, { method: "PUT", fach: f, stand, body: blob(t) });
+    const dir = () => { const g = path.join(a.daten, "briefkasten"); return path.join(g, fs.readdirSync(g)[0], "teile"); }, da = async () => Object.keys((await a.api(p, { fach: f })).daten.teile).sort();
+    const s1 = (await lege(TEIL, 0, "alt")).daten.stand; await lege(ZWEI, 0, "wird erneuert"); await lege(DREI, 0, "ohne Zeit im Namen");
+    const alt = fs.readdirSync(dir()).find((x) => x.startsWith(DREI)); fs.renameSync(path.join(dir(), alt), path.join(dir(), alt.replace(/\.\d+\.bin$/, ".bin")));   // as written before this change
+    fs.writeFileSync(path.join(dir(), "halb.bin.tmp"), "x");
+    Date.now = () => echt() + 5 * TAG; assert.deepEqual(await da(), [TEIL, ZWEI, DREI].sort()); const s2 = (await a.api(`${p}/teil/${ZWEI}`, { fach: f })).kopf.get("x-stand"); assert.equal((await lege(ZWEI, s2, "neu")).status, 200);
+    Date.now = () => echt() + 7 * TAG;   // seven days, not tidied yet: nothing old is handed out any more
+    assert.deepEqual(await da(), [ZWEI]); assert.equal((await a.api(`${p}/teil/${TEIL}`, { fach: f })).status, 404); const w = await lege(TEIL, s1, "mit altem Zähler"); assert.equal(w.status, 409); assert.equal(w.daten.stand, 0);
+    assert.equal(await a.server.aufraeumen(Date.now()), 0, "the Fach stays"); assert.deepEqual(fs.readdirSync(dir()).map((x) => x.slice(0, 32)), [ZWEI], "tidied: gone from the disk too");
+    const s3 = (await lege(TEIL, 0, "wieder da")).daten.stand; assert.ok(s3 > s1); assert.deepEqual(await da(), [TEIL, ZWEI].sort());
+  } finally { Date.now = echt; a.zu(); }
+});
+
+test("Briefkasten: eine App nennt beim Anlegen ihre eigene Zahl an Tagen, höchstens fünfzehn", async () => {
+  const a = await aufbau(); const TAG = 86400000, echt = Date.now;
+  try {
+    for (const t of [0, 16, 400, 1.5, "15", null]) { const x = await a.neuesFach({ teilTage: t }); assert.equal(x.status, 400, String(t)); assert.equal(x.fehler, "tage"); }
+    const lang = await a.neuesFach({ teilTage: 15 }), kurz = await a.neuesFach(); assert.equal(lang.status, 201);
+    const lege = (f) => a.api(`/api/briefkasten/${f.id}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("x") }), da = async (f) => Object.keys((await a.api(`/api/briefkasten/${f.id}`, { fach: f })).daten.teile).length;
+    await lege(lang); await lege(kurz);
+    Date.now = () => echt() + 8 * TAG; await a.server.aufraeumen(Date.now()); assert.equal(await da(kurz), 0); assert.equal(await da(lang), 1);
+    Date.now = () => echt() + 14 * TAG; await a.server.aufraeumen(Date.now()); assert.equal(await da(lang), 1, "still there after two weeks");
+    Date.now = () => echt() + 15 * TAG; assert.equal(await da(lang), 0, "gone, even before tidying"); await a.server.aufraeumen(Date.now());
+    const g = path.join(a.daten, "briefkasten"); assert.deepEqual(fs.readdirSync(g).flatMap((d) => fs.readdirSync(path.join(g, d, "teile"))), []);
+  } finally { Date.now = echt; a.zu(); }
 });
