@@ -265,3 +265,18 @@ test("Briefkasten: ein Zugang für die Rezepte öffnet kein Fach für die Akten"
     assert.equal((await a.neuesFach()).status, 201, "an access from before opens everything");
   } finally { a.zu(); }
 });
+
+test("Briefkasten: eine Tür (eigener Code) antwortet nur auf ihrem Weg, und Raten wird gesperrt", async () => {
+  const a = await aufbau({ FEHLER_MAX: "3" }); const TAG = 86400000, echt = Date.now;
+  try {
+    const f = await a.neuesFach(), t = { id: hex(16), token: hex(32) }, tuer = (x = t, wer = f) => a.api(`/api/briefkasten/${f.id}/tuer`, { method: "POST", fach: wer, body: { fach: x.id, token: x.token } });
+    assert.equal((await tuer(t, { token: hex(32) })).status, 403, "only who has the Fach"); assert.equal((await tuer()).status, 201); assert.equal((await tuer()).daten.fehler, "doppelt", "the same name and code twice: told, never shared");
+    const p = `/api/briefkasten/tuer/${t.id}`; assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: t, stand: 0, body: blob("schluessel") })).status, 200); assert.equal((await a.api(`${p}/teil/${TEIL}`, { fach: t })).bytes.toString().replace(/\.+$/, ""), "schluessel");
+    assert.equal((await a.api(`/api/briefkasten/${t.id}`, { fach: t })).status, 404, "not on the ordinary way"); assert.equal((await a.api(`/api/briefkasten/tuer/${f.id}`, { fach: f })).status, 404, "an ordinary Fach is no door");
+    assert.equal((await a.api("/api/liste", { token: a.token })).daten.akteCodes[0].faecher, 1);
+    Date.now = () => echt() + 8 * TAG; assert.deepEqual((await a.api(p, { fach: t })).daten, { teile: {} }, "its key goes after seven days like everything else"); Date.now = echt;
+    const falsch = () => a.api(`/api/briefkasten/tuer/${hex(16)}`, { fach: { token: hex(32) } }); assert.deepEqual([(await falsch()).status, (await falsch()).status, (await falsch()).status], [404, 404, 429]); assert.equal((await a.api(p, { fach: t })).status, 429, "also the right one now");
+    assert.equal((await a.api(`/api/briefkasten/${f.id}`, { fach: f })).status, 200, "whoever is connected goes on");
+    const dir = path.join(a.daten, "briefkasten"); assert.equal((await a.api(`/api/briefkasten/${f.id}`, { method: "DELETE", fach: f })).status, 200); assert.deepEqual(fs.readdirSync(dir).map((d) => fs.readdirSync(path.join(dir, d)).join()), ["meta.json", "meta.json"], "the door ends with its Fach, whoever ends it");
+  } finally { Date.now = echt; a.zu(); }
+});

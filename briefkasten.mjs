@@ -58,7 +58,7 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
   };
   const metaSchreiben = (dir, m) => sicherSchreiben(path.join(dir, "meta.json"), JSON.stringify(m));
   // Ended on purpose: the contents go, a note stays, so the other device can tell "ended" (410) from "lost" (404)
-  const beenden = async (dir, m) => { await metaSchreiben(dir, { token: m.token, ende: new Date().toISOString(), benutzt: new Date().toISOString() }); await fsp.rm(path.join(dir, "teile"), { recursive: true, force: true }); };
+  const beenden = async (dir, m) => { await metaSchreiben(dir, { token: m.token, ...(m.tuer ? { tuer: m.tuer } : {}), ende: new Date().toISOString(), benutzt: new Date().toISOString() }); await fsp.rm(path.join(dir, "teile"), { recursive: true, force: true }); };
   // the stand is part of the file name: content and counter change in one rename. The third number is the
   // time of the upload (older files without it: the time on the disk). What is too old does not exist any
   // more, even before the hourly tidying takes it away - an hour early, so that the promised days are never exceeded.
@@ -74,9 +74,12 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
     return aus;
   }
   const groesse = async (t) => { let n = 0; for (const x of t.values()) n += (await fsp.stat(x.datei).catch(() => ({ size: 0 }))).size; return n; };
-  async function mitFach(req, fach) {
+  // A door ("tuer") belongs to a code somebody made up himself: who knows name and code finds behind it the key to
+  // his own Fach. Such codes can be guessed, so a door answers only on its own way, where wrong tries are counted;
+  // on the ordinary way it does not exist.
+  async function mitFach(req, fach, tuer = false) {
     const dir = ordner(fach), m = await metaLesen(dir);
-    if (!m) return { status: 404 };
+    if (!m || !!m.tuer !== tuer) return { status: 404 };
     if (!gleich(sha256(String(req.headers["x-fach-token"] || "")), m.token)) return { status: 403 };
     if (m.ende) return { status: 410 };
     if (Date.now() - Date.parse(m.benutzt) > 86400 * 1000) await metaSchreiben(dir, { ...m, benutzt: new Date().toISOString() });
@@ -146,16 +149,32 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
       return antwort(res, 405, {});
     }
 
-    if (!(m = rest.match(/^\/([0-9a-f]{32})(\/.*)?$/))) return antwort(res, 404, { fehler: "weg" });
-    const fach = m[1], unter = m[2] || "", f = await mitFach(req, fach);
+    if (!(m = rest.match(/^(\/tuer)?\/([0-9a-f]{32})(\/.*)?$/))) return antwort(res, 404, { fehler: "weg" });
+    const tuer = !!m[1], fach = m[2], unter = m[3] || "", versuch = "tuer:" + ip;
+    if (tuer && sperre.gesperrt(versuch)) return antwort(res, 429, { fehler: "gesperrt" });
+    const f = await mitFach(req, fach, tuer); if (tuer && f.status) sperre.fehler(versuch);
     if (f.status) return antwort(res, f.status, { fehler: { 403: "token", 404: "fach", 410: "beendet" }[f.status] });
 
     if (!unter && req.method === "GET") return antwort(res, 200, { teile: Object.fromEntries([...(await teile(f.dir, f.m))].map(([n, t]) => [n, t.stand])) });
     if (!unter && req.method === "DELETE" && f.m.bleibt && !gleich(sha256(String(req.headers["x-fach-besitz"] || "")), f.m.besitz)) return antwort(res, 403, { fehler: "besitz" });
     if (!unter && req.method === "DELETE") return nacheinander(fach, async () => {
       for (const [n, r] of raeume) if (r.fach === fach) raeume.delete(n);
-      await beenden(f.dir, f.m); antwort(res, 200, { ok: true });
+      await beenden(f.dir, f.m); if (!tuer) for (const x of await alle()) if (x.m.tuer === sha256(fach)) await beenden(x.dir, x.m);
+      antwort(res, 200, { ok: true });
     });
+
+    // Who has a Fach may put a door in front of it, under the same access.
+    if (unter === "/tuer" && !tuer && req.method === "POST") {
+      const b = await jsonKoerper(req);
+      if (!hex(b.fach, 32) || !hex(b.token, 64)) return antwort(res, 400, { fehler: "fach" });
+      return nacheinander("zugang", async () => {
+        const dir = ordner(b.fach); if (fs.existsSync(dir)) return antwort(res, 409, { fehler: "doppelt" });
+        if ((await vonZugang(f.m.zugang)).length >= bk.faecherJeZugang) return antwort(res, 409, { fehler: "zu_viele" });
+        await fsp.mkdir(path.join(dir, "teile"), { recursive: true });
+        const jetzt = new Date().toISOString(); await metaSchreiben(dir, { token: sha256(b.token), zugang: f.m.zugang, tuer: sha256(fach),   /* whose door it is: it ends together with its Fach */ ...(f.m.teilTage ? { teilTage: f.m.teilTage } : {}), erstellt: jetzt, benutzt: jetzt });
+        antwort(res, 201, { ok: true });
+      });
+    }
 
     if (unter === "/raum") {
       const r = raumVon(fach);
@@ -229,7 +248,7 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
   const vonZugang = async (zugang) => (await alle()).filter((x) => x.m.zugang === zugang);
   return {
     bearbeiten,
-    uebersicht: async (zugang) => { const l = await vonZugang(zugang); let bytes = 0; for (const x of l) bytes += await groesse(await teile(x.dir, x.m)); return { faecher: l.length, bleiben: l.filter((x) => x.m.bleibt && !x.m.ende).length, bytes }; },
+    uebersicht: async (zugang) => { const l = await vonZugang(zugang); let bytes = 0; for (const x of l) bytes += await groesse(await teile(x.dir, x.m)); return { faecher: l.filter((x) => !x.m.tuer).length, bleiben: l.filter((x) => x.m.bleibt && !x.m.ende).length, bytes }; },
     widerrufen: async (zugang) => { for (const x of await vonZugang(zugang)) await beenden(x.dir, x.m); },
     aufraeumen: async (jetzt) => {
       let weg = 0;

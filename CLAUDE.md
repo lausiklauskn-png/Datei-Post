@@ -63,6 +63,9 @@ node tests/gegenprobe.mjs      # 58 Fälle, jeder muss rot werden — mit dem ri
   `fuer` und öffnen alles. Weitergegeben wird ein Link `#einladung=CODE` (`&fuer=akten` nur für den Text der Seite). Ein Zugang gibt eigenen, leeren Platz, nie einen Blick auf andere.
 - **Fächer, die bleiben** (`bleibt`, die gemeinsamen Rezeptbücher): kein Verfall, für alle beenden nur mit dem Besitz-Schlüssel dessen, der es angelegt hat (`x-fach-besitz`).
   Wird der Zugang entzogen, gehen auch sie. Je Person zusammen höchstens `BRIEFKASTEN_ZUGANG_MB` (3000). Der eigene Satz in der Datenschutzerklärung der Apps braucht Klaus' Ja, bevor eine App es anbietet.
+- **Türen** (eigener Code, Klaus 2026-12-29: „dann kann er sich einen eigenen PIN erstellen“): wer ein Fach hat, stellt eine Tür davor (`POST /<fach>/tuer`); ihr Name
+  kommt aus Name und selbst gewähltem Code. Dahinter liegt nur der verschlüsselte Schlüssel des Fachs, auch er höchstens sieben Tage (die verbundenen Geräte legen ihn neu hin).
+  Eine Tür antwortet nur unter `/tuer/…`, dort zählt jeder Fehlversuch (wie bei der Anmeldung). ⛔ Sie darf auf dem gewöhnlichen Weg nie zu finden sein, sonst ließen sich Codes frei durchprobieren.
 - **Zwei Riegel decken einander:** eine gewöhnliche Datei hat kein `ablauf`, also
   gilt sie schon über `ksAbgelaufen` als abgelaufen. Ein Gegenprobe-Fall, der nur
   die Art-Prüfung wegnahm, war **blind** — Fall 27 nimmt beide zugleich.
