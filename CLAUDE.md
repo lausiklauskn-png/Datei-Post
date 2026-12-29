@@ -42,6 +42,14 @@ node tests/gegenprobe.mjs      # 33 Fälle, jeder muss rot werden — mit dem ri
   CORS nur für `KIMSYNC_HERKUNFT`, **nie `*`**; Ablauf `KIMSYNC_TAGE`, danach 410
   und Aufräumen; halbfertig → 410; Widerruf nimmt die Videos mit. Der Code
   steht nie im Text zum Weitergeben und nie auf dem Knopf.
+- **Briefkasten** (2026-12-29, `briefkasten.mjs`, `/api/briefkasten/…`,
+  `tests/briefkasten.test.mjs`): die Private Akte gleicht ihr Haushaltsbuch
+  zwischen Handy und Tablet ab. Der Server legt nur verschlüsselte Teile ab;
+  Name, Inhalt und Schlüssel kommen nie im Klartext an. Zugangscode der Art
+  `akte`, CORS nur für `BRIEFKASTEN_HERKUNFT`, geschrieben wird nur mit dem
+  gelesenen Zähler (`x-stand`, sonst 409). Nach `BRIEFKASTEN_TAGE` (400) ohne
+  Benutzung wird gelöscht, beim Widerruf sofort. Byte-gleiche Kopie für die Probe
+  der App: `Private-Akte/tests/briefkasten/` — nach jeder Änderung dort neu kopieren.
 - **Zwei Riegel decken einander:** eine gewöhnliche Datei hat kein `ablauf`, also
   gilt sie schon über `ksAbgelaufen` als abgelaufen. Ein Gegenprobe-Fall, der nur
   die Art-Prüfung wegnahm, war **blind** — Fall 27 nimmt beide zugleich.
