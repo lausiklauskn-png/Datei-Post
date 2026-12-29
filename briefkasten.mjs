@@ -82,7 +82,8 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
     if (!m || !!m.tuer !== tuer) return { status: 404 };
     if (!gleich(sha256(String(req.headers["x-fach-token"] || "")), m.token)) return { status: 403 };
     if (m.ende) return { status: 410 };
-    if (Date.now() - Date.parse(m.benutzt) > 86400 * 1000) await metaSchreiben(dir, { ...m, benutzt: new Date().toISOString() });
+    // read again in its turn: a Fach that was ended meanwhile must not come back to life
+    if (Date.now() - Date.parse(m.benutzt) > 86400 * 1000) await nacheinander(fach, async () => { const n = await metaLesen(dir); if (n && !n.ende) await metaSchreiben(dir, { ...n, benutzt: new Date().toISOString() }); });
     return { dir, m };
   }
   // How much one person's Fächer hold together: counted afresh every ten minutes, in between what was added is added.
