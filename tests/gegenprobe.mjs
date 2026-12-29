@@ -86,6 +86,10 @@ const FAELLE = [
   // Briefkasten (2026-12-29): the household book of two devices
   ["Briefkasten: wer einen alten Stand hat, überschreibt", "briefkasten.mjs",
     'if (stand !== erwartet) return antwort(res, 409, { fehler: "stand", stand });', ";", "Zähler schützt"],
+  ["Briefkasten: ein neuer Teil zählt wieder von vorn", "briefkasten.mjs",
+    "const neu = da ? stand + 1 : Date.now();", "const neu = stand + 1;", "Zähler schützt"],
+  ["Briefkasten: ein Teil lässt sich ungelesen löschen", "briefkasten.mjs",
+    'if (String(da.stand) !== String(req.headers["x-stand"])) return antwort(res, 409, { fehler: "stand", stand: da.stand });', ";", "gelesenen Zähler weg"],
   ["Briefkasten: das Fach öffnet sich ohne Token", "briefkasten.mjs",
     'if (!gleich(sha256(String(req.headers["x-fach-token"] || "")), m.token)) return { status: 403 };', ";", "ohne Fach-Token"],
   ["Briefkasten: jeder Zugangscode legt ein Fach an", "briefkasten.mjs",

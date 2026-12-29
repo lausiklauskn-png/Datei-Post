@@ -50,6 +50,9 @@ node tests/gegenprobe.mjs      # 33 Fälle, jeder muss rot werden — mit dem ri
   gelesenen Zähler (`x-stand`, sonst 409). Nach `BRIEFKASTEN_TAGE` (400) ohne
   Benutzung wird gelöscht, beim Widerruf sofort. Byte-gleiche Kopie für die Probe
   der App: `Private-Akte/tests/briefkasten/` — nach jeder Änderung dort neu kopieren.
+  Seit 2026-12-29 auch für Mein Rezeptbuch und Mein Mixarium (Kopie dort ebenso unter `tests/briefkasten/`): Herkunft `app://paket`
+  (Windows-Fassung), je Bild ein Teil, ein Teil einzeln löschbar (nur mit gelesenem Zähler), 600 MB und 5000 Teile je Fach. Ein neuer Teil
+  zählt ab der Uhrzeit, nie ab 1: sonst hielte ein Gerät ihn für den alten, den es schon kennt.
 - **Zwei Riegel decken einander:** eine gewöhnliche Datei hat kein `ablauf`, also
   gilt sie schon über `ksAbgelaufen` als abgelaufen. Ein Gegenprobe-Fall, der nur
   die Art-Prüfung wegnahm, war **blind** — Fall 27 nimmt beide zugleich.
