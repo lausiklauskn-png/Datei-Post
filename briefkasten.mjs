@@ -23,12 +23,12 @@ const RAUM_MS = 5 * 60 * 1000, RAEUME_MAX = 200;
 
 export function briefkastenEinstellungen(env) {
   return {
-    herkunft: (env.BRIEFKASTEN_HERKUNFT || "https://localhost http://tauri.localhost https://tauri.localhost https://lausiklauskn-png.github.io").split(/\s+/).filter(Boolean),
+    herkunft: (env.BRIEFKASTEN_HERKUNFT || "https://localhost http://tauri.localhost https://tauri.localhost app://paket https://lausiklauskn-png.github.io").split(/\s+/).filter(Boolean),
     tage: Number(env.BRIEFKASTEN_TAGE || 400),          // counted from the last use
     teilMax: Number(env.BRIEFKASTEN_TEIL_KB || 4096) * 1024,
-    fachMax: Number(env.BRIEFKASTEN_FACH_MB || 40) * 1024 * 1024,
-    faecherJeZugang: Number(env.BRIEFKASTEN_FAECHER || 5),
-    teileMax: 1000,
+    fachMax: Number(env.BRIEFKASTEN_FACH_MB || 600) * 1024 * 1024,
+    faecherJeZugang: Number(env.BRIEFKASTEN_FAECHER || 30),
+    teileMax: 5000,
   };
 }
 
@@ -168,6 +168,13 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
       res.writeHead(200, { "content-type": "application/octet-stream", "content-length": daten2.length, "cache-control": "no-store", "x-stand": String(t.stand) });
       return res.end(daten2);
     }
+    // The kitchen apps keep each picture as a part of its own; one that no recipe needs any more
+    // may go. Only with the stand one has read, like writing.
+    if (req.method === "DELETE") return nacheinander(fach, async () => {
+      const da = (await teile(f.dir)).get(name); if (!da) return antwort(res, 200, { ok: true });
+      if (String(da.stand) !== String(req.headers["x-stand"])) return antwort(res, 409, { fehler: "stand", stand: da.stand });
+      await fsp.rm(da.datei, { force: true }); antwort(res, 200, { ok: true });
+    });
     if (req.method !== "PUT") return antwort(res, 405, {});
     const stuecke = []; let n = 0;
     for await (const c of req) { n += c.length; if (n > bk.teilMax) return antwort(res, 413, { fehler: "zu_gross", max: bk.teilMax }, { connection: "close" }); stuecke.push(c); }
@@ -179,9 +186,12 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
       if (stand !== erwartet) return antwort(res, 409, { fehler: "stand", stand });
       if (!da && alle.size >= bk.teileMax) return antwort(res, 507, { fehler: "voll" });
       if (voll() || (await groesse(alle)) + n > bk.fachMax) return antwort(res, 507, { fehler: "voll" });
-      await sicherSchreiben(path.join(f.dir, "teile", `${name}.${stand + 1}.bin`), Buffer.concat(stuecke));
+      // A new part starts at the clock, not at 1: if an old one was removed meanwhile, a device that
+      // still remembers its counter must not mistake the new one for the one it has already read.
+      const neu = da ? stand + 1 : Date.now();
+      await sicherSchreiben(path.join(f.dir, "teile", `${name}.${neu}.bin`), Buffer.concat(stuecke));
       if (da) await fsp.rm(da.datei, { force: true });
-      antwort(res, 200, { stand: stand + 1 });
+      antwort(res, 200, { stand: neu });
     });
   }
 

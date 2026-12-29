@@ -18,7 +18,7 @@ const kennungVon = async (code) => { if (!kennungen.has(code)) kennungen.set(cod
 async function aufbau(env = {}) {
   const daten = fs.mkdtempSync(path.join(os.tmpdir(), "datei-post-bk-"));
   await hauptcodeSetzen(daten, HAUPT);
-  const server = starten(einstellungen({ DATEN: daten, ...env }));
+  const cfg = einstellungen({ DATEN: daten, ...env }), server = starten(cfg);
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const basis = `http://127.0.0.1:${server.address().port}`;
   const api = async (pfad, { method = "GET", body, headers = {}, token, fach, stand, gast } = {}) => {
@@ -37,7 +37,7 @@ async function aufbau(env = {}) {
   const code = K.neuerCode();
   assert.equal((await api("/api/akte-codes", { method: "POST", token, body: { kennung: await kennungVon(code), codeHaupt: "QUJD" } })).status, 201);
   const neuesFach = async () => { const f = { id: hex(16), token: hex(32) }; const r = await api("/api/briefkasten/faecher", { method: "POST", body: { kennung: await kennungVon(code), fach: f.id, token: f.token } }); return { ...f, status: r.status, fehler: r.daten.fehler }; };
-  return { daten, api, server, token, code, neuesFach, zu: () => { server.close(); fs.rmSync(daten, { recursive: true, force: true }); } };
+  return { daten, api, cfg, server, token, code, neuesFach, zu: () => { server.close(); fs.rmSync(daten, { recursive: true, force: true }); } };
 }
 const TEIL = "ab".repeat(16), blob = (t) => new TextEncoder().encode(t.padEnd(40, "."));
 
@@ -47,16 +47,16 @@ test("Briefkasten: ablegen, holen, der Zähler schützt vor Überschreiben", asy
     const f = await a.neuesFach(); assert.equal(f.status, 201);
     const p = `/api/briefkasten/${f.id}`;
     assert.deepEqual((await a.api(p, { fach: f })).daten, { teile: {} });
-    assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("eins") })).daten.stand, 1);
+    const eins = (await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("eins") })).daten.stand; assert.ok(eins > 1e12, "beginnt bei der Uhr, nicht bei 1");
     const alt = await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("zwei") });
-    assert.equal(alt.status, 409); assert.equal(alt.daten.stand, 1);
-    assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 1, body: blob("zwei") })).daten.stand, 2);
+    assert.equal(alt.status, 409); assert.equal(alt.daten.stand, eins);
+    assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: eins, body: blob("zwei") })).daten.stand, eins + 1);
     const g = await a.api(`${p}/teil/${TEIL}`, { fach: f });
-    assert.equal(g.bytes.toString().replace(/\.+$/, ""), "zwei"); assert.equal(g.kopf.get("x-stand"), "2");
+    assert.equal(g.bytes.toString().replace(/\.+$/, ""), "zwei"); assert.equal(g.kopf.get("x-stand"), String(eins + 1));
     assert.equal(g.kopf.get("access-control-expose-headers"), "x-stand");
-    assert.deepEqual((await a.api(p, { fach: f })).daten, { teile: { [TEIL]: 2 } });
+    assert.deepEqual((await a.api(p, { fach: f })).daten, { teile: { [TEIL]: eins + 1 } });
     // ten at once with the same stand: exactly one wins
-    const l = await Promise.all(Array.from({ length: 10 }, (_, i) => a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 2, body: blob("gleichzeitig" + i) })));
+    const l = await Promise.all(Array.from({ length: 10 }, (_, i) => a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: eins + 1, body: blob("gleichzeitig" + i) })));
     assert.deepEqual(l.map((x) => x.status).sort(), [200, ...Array(9).fill(409)]);
   } finally { a.zu(); }
 });
@@ -125,7 +125,7 @@ test("Briefkasten: Ziffern raten wird gesperrt, nicht aber die Anmeldung", async
 test("Briefkasten: nur die App-Adressen bekommen CORS, auch bei Fehlern", async () => {
   const a = await aufbau();
   try {
-    for (const o of ["https://localhost", "http://tauri.localhost", "https://lausiklauskn-png.github.io"]) assert.equal((await a.api("/api/briefkasten/faecher", { method: "OPTIONS", headers: { origin: o } })).kopf.get("access-control-allow-origin"), o);
+    for (const o of ["https://localhost", "http://tauri.localhost", "app://paket", "https://lausiklauskn-png.github.io"]) assert.equal((await a.api("/api/briefkasten/faecher", { method: "OPTIONS", headers: { origin: o } })).kopf.get("access-control-allow-origin"), o);
     const f = await a.api("/api/briefkasten/faecher", { method: "OPTIONS", headers: { origin: "https://example.test" } }); assert.equal(f.status, 403); assert.equal(f.kopf.get("access-control-allow-origin"), null);
     assert.equal((await a.api("/api/briefkasten/faecher", { method: "POST", body: { kennung: hex(32) } })).kopf.get("access-control-allow-origin"), APP);
     assert.equal((await a.api("/api/liste")).kopf.get("access-control-allow-origin"), null);
@@ -167,5 +167,29 @@ test("Server: eine unsinnige Adresse nimmt ihn nicht mehr mit", async () => {
     const { port } = a.server.address();
     const erste = await new Promise((ja, nein) => { const s = net.connect(port, "127.0.0.1", () => s.write("GET // HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")); let t = ""; s.on("data", (d) => { t += d; }); s.on("close", () => ja(t.split("\r\n")[0])); s.on("error", nein); s.setTimeout(5000, () => { s.destroy(); }); });
     assert.match(erste, /^HTTP\/1\.1 [45]\d\d/); assert.equal((await a.api("/api/liste")).status, 401);
+  } finally { a.zu(); }
+});
+
+test("Briefkasten: ein einzelner Teil geht nur mit dem gelesenen Zähler weg (Bilder der Küchen-Apps)", async () => {
+  const a = await aufbau();
+  try {
+    const f = await a.neuesFach(), g = await a.neuesFach(), p = `/api/briefkasten/${f.id}`;
+    const n = (await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("bild") })).daten.stand;
+    assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "DELETE", fach: f, stand: 5 })).status, 409);
+    assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "DELETE", fach: g, stand: n })).status, 403);
+    assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "DELETE", fach: f, stand: n })).status, 200);
+    assert.deepEqual((await a.api(p, { fach: f })).daten, { teile: {} });
+    assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "DELETE", fach: f, stand: n })).status, 200);
+    assert.equal((await a.api(`${p}/teil/${TEIL}`, { method: "PUT", fach: f, stand: 0, body: blob("wieder") })).daten.stand > n, true, "nie wieder derselbe Zähler");
+  } finally { a.zu(); }
+});
+
+test("Briefkasten: ist die Platte voll, wird auch kein Teil mehr geschrieben", async () => {
+  const a = await aufbau();
+  try {
+    const f = await a.neuesFach(), p = `/api/briefkasten/${f.id}/teil/${TEIL}`; const st = (await a.api(p, { method: "PUT", fach: f, stand: 0, body: blob("vorher") })).daten.stand;
+    a.cfg.platzGrenze = 0;   // the same check as for every other upload: full from 95 % on
+    const neu = await a.api(p, { method: "PUT", fach: f, stand: st, body: blob("nachher") }); assert.equal(neu.status, 507); assert.equal(neu.daten.fehler, "voll");
+    assert.equal((await a.neuesFach()).status, 507); assert.equal((await a.api(p, { fach: f })).bytes.toString().replace(/\.+$/, ""), "vorher", "what is there stays readable");
   } finally { a.zu(); }
 });

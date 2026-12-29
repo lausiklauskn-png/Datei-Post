@@ -1,6 +1,7 @@
 // Gegenprobe: builds a fault into a THROWAWAY copy and demands that the
 // named test turns red. A guard nobody has seen fail is just a green tick.
 //   node tests/gegenprobe.mjs          all cases
+//   NUR_FALL=Briefkasten node tests/gegenprobe.mjs   only the cases whose name contains it
 //   NUR_ANKER=1 node tests/gegenprobe.mjs   only check every anchor hits exactly once
 import fs from "node:fs";
 import os from "node:os";
@@ -86,6 +87,10 @@ const FAELLE = [
   // Briefkasten (2026-12-29): the household book of two devices
   ["Briefkasten: wer einen alten Stand hat, überschreibt", "briefkasten.mjs",
     'if (stand !== erwartet) return antwort(res, 409, { fehler: "stand", stand });', ";", "Zähler schützt"],
+  ["Briefkasten: ein neuer Teil zählt wieder von vorn", "briefkasten.mjs",
+    "const neu = da ? stand + 1 : Date.now();", "const neu = stand + 1;", "Zähler schützt"],
+  ["Briefkasten: ein Teil lässt sich ungelesen löschen", "briefkasten.mjs",
+    'if (String(da.stand) !== String(req.headers["x-stand"])) return antwort(res, 409, { fehler: "stand", stand: da.stand });', ";", "gelesenen Zähler weg"],
   ["Briefkasten: das Fach öffnet sich ohne Token", "briefkasten.mjs",
     'if (!gleich(sha256(String(req.headers["x-fach-token"] || "")), m.token)) return { status: 403 };', ";", "ohne Fach-Token"],
   ["Briefkasten: jeder Zugangscode legt ein Fach an", "briefkasten.mjs",
@@ -102,6 +107,8 @@ const FAELLE = [
     'await fsp.rm(path.join(dir, "teile"), { recursive: true, force: true }); };', "};", "Lesefehler"],
   ["Briefkasten: Aufräumen löscht nichts", "briefkasten.mjs",
     "if (Date.parse(x.m.benutzt) + bk.tage * 86400 * 1000 <= jetzt)", "if (false)", "Grenzen"],
+  ["Briefkasten: auf die volle Platte wird weiter geschrieben", "briefkasten.mjs",
+    "if (voll() || (await groesse(alle)) + n > bk.fachMax)", "if ((await groesse(alle)) + n > bk.fachMax)", "Platte voll"],
   ["Server: eine unsinnige Adresse beendet ihn", "server.mjs",
     'const url = new URL(req.url, "http://x").pathname;', 'let url; try { url = new URL(req.url, "http://x").pathname; } catch { return; }', "unsinnige Adresse"],
 ];
@@ -123,6 +130,7 @@ const lauf = () => {
 };
 let gefangen = 0, blind = 0, falsch = 0;
 for (const [name, datei, anker, ersatz, erwartet] of FAELLE) {
+  if (process.env.NUR_FALL && !name.includes(process.env.NUR_FALL)) continue;
   // a fresh throwaway copy per case; node_modules is linked, never copied
   kopie = fs.mkdtempSync(path.join(os.tmpdir(), "dp-gegenprobe-"));
   fs.cpSync(WURZEL, kopie, { recursive: true, filter: (p) => !/\/(\.git|node_modules)(\/|$)/.test(p.slice(WURZEL.length)) });
