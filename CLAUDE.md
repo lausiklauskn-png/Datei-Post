@@ -55,7 +55,9 @@ node tests/gegenprobe.mjs      # 33 Fälle, jeder muss rot werden — mit dem ri
   zählt ab der Uhrzeit, nie ab 1: sonst hielte ein Gerät ihn für den alten, den es schon kennt.
   **Jeder Teil ist spätestens sieben Tage nach dem Hochladen gelöscht** (`BRIEFKASTEN_TEIL_TAGE`, Klaus 2026-12-29); Abgelaufenes wird
   auch vor dem stündlichen Aufräumen nie ausgeliefert. Das Fach (Ausweis) bleibt. Die Apps legen neu hin, was gebraucht wird.
-  Der Text in den Datenschutzerklärungen nennt diese Frist: nie verlängern, ohne ihn zu ändern.
+  **Ausnahme Mein Rezeptbuch: 15 Tage** (Klaus 2026-12-29: „da kann es ruhig 15 Tage drauf liegen“): die App nennt die Zahl beim Anlegen des Fachs (`teilTage`),
+  höchstens `BRIEFKASTEN_TEIL_TAGE_MAX` (15). Alles andere bleibt bei sieben.
+  Der Text in den Datenschutzerklärungen nennt diese Fristen: nie verlängern, ohne ihn zu ändern.
 - **Zwei Riegel decken einander:** eine gewöhnliche Datei hat kein `ablauf`, also
   gilt sie schon über `ksAbgelaufen` als abgelaufen. Ein Gegenprobe-Fall, der nur
   die Art-Prüfung wegnahm, war **blind** — Fall 27 nimmt beide zugleich.
