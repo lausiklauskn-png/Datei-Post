@@ -299,12 +299,14 @@ test("Freischaltcode: vier Ziffern ersetzen die Einladung, geben aber nur einen 
     const freund = await mitPass(a, r.daten.pass); assert.equal(freund.status, 201);
     assert.deepEqual((await a.api(`/api/briefkasten/${freund.id}`, { fach: freund })).daten, { teile: {} }, "leer");
     assert.equal((await a.api(`/api/briefkasten/${klaus.id}`, { fach: freund })).status, 403);
-    assert.equal((await mitPass(a, r.daten.pass)).fehler, "pass", "ein Pass gilt einmal");
+    const leute = async () => (await a.api("/api/liste", { token: a.token })).daten.akteCodes.filter((c) => c.ziffern).sort((x, y) => x.erstellt.localeCompare(y.erstellt));
+    const zweites = await mitPass(a, r.daten.pass); assert.equal(zweites.status, 201); assert.deepEqual((await leute()).map((c) => c.faecher), [2], "ein zweites Fach mit demselben Pass: derselbe Mensch, kein zweiter Zugang");
     assert.equal((await mitPass(a, hex(32))).fehler, "pass");
     // zwei gleichzeitig mit demselben Pass
-    const q = (await raten(a, "2583", "1.1.1.1")).daten.pass, zwei = await Promise.all([mitPass(a, q), mitPass(a, q)]); assert.deepEqual(zwei.map((x) => x.status).sort(), [201, 403]);
+    const q = (await raten(a, "2583", "1.1.1.1")).daten.pass, zwei = await Promise.all([mitPass(a, q), mitPass(a, q)]); assert.deepEqual(zwei.map((x) => x.status), [201, 201]); assert.deepEqual((await leute()).map((c) => c.faecher), [2, 2], "auch gleichzeitig nur ein Zugang");
+    await a.api("/api/codes/" + (await leute())[1].id, { method: "DELETE", token: a.token }); const uebrig = await leute(); assert.equal(uebrig.length, 1); assert.deepEqual([(await mitPass(a, r.daten.pass)).status, (await mitPass(a, q)).status], [201, 409], "ein zurückgezogener Zugang kommt mit seinem Pass nicht zurück"); assert.equal((await leute()).length, 1);
     // sein eigener Zugang: Klaus' Zugang zu beenden läßt ihn stehen, und umgekehrt
-    const l = (await a.api("/api/liste", { token: a.token })).daten; assert.equal(l.akteCodes.filter((c) => c.ziffern).length, 2); assert.equal(l.freischalten.akten.ruht, false); if (process.platform !== "win32") assert.equal(fs.statSync(path.join(a.daten, "freischalten.json")).mode & 0o777, 0o600);
+    const l = (await a.api("/api/liste", { token: a.token })).daten; assert.equal(l.akteCodes.filter((c) => c.ziffern).length, 1); assert.equal(l.freischalten.akten.ruht, false); if (process.platform !== "win32") assert.equal(fs.statSync(path.join(a.daten, "freischalten.json")).mode & 0o777, 0o600);
     await a.api("/api/codes/" + l.akteCodes.find((c) => !c.ziffern).id, { method: "DELETE", token: a.token });
     assert.equal((await a.api(`/api/briefkasten/${freund.id}`, { fach: freund })).status, 200);
     assert.equal((await raten(a, "2583", "1.1.1.1")).daten.fehler, "kein_freischaltcode", "mit dem Besitzer gehen auch seine Ziffern");

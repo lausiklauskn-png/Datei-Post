@@ -18,7 +18,7 @@ const scrypt = (s, salz) => new Promise((ja, nein) => crypto.scrypt(s, salz, 32,
 
 export function freischaltenBauen({ daten, bereiche, personenMax = 10, amTagMax = 2, zugaenge, zugangNeu, sicherSchreiben, nacheinander }) {
   const datei = path.join(daten, "freischalten.json");
-  const paesse = new Map();   // pass -> { bereich, bis }, memory only
+  const paesse = new Map();   // pass -> { bereich, bis, kh? }, memory only; kh: the access it became
   // only "not there" means "none set"; a disk error must not look like it, or the next one could become the owner
   const lesen = async () => { let t; try { t = await fsp.readFile(datei, "utf8"); } catch (e) { if (e.code === "ENOENT") return {}; throw e; } return JSON.parse(t); };
   const schreiben = (d) => sicherSchreiben(datei, JSON.stringify(d), 0o600);
@@ -33,7 +33,7 @@ export function freischaltenBauen({ daten, bereiche, personenMax = 10, amTagMax 
   const ueberZiffern = async (bereich) => (await zugaenge()).filter((c) => c.ziffern && c.status === "offen" && c.fuer?.includes(bereich));
 
   return {
-    /** The digits, from somebody who has nothing yet. Right: a pass for one Fach, valid for an hour. */
+    /** The digits, from somebody who has nothing yet. Right: a pass for one access, valid for an hour. */
     pruefen: (bereich, ziffern) => allein(async () => {
       const d = await lesen(), x = d[bereich];
       if (!x) return { status: 404, fehler: "kein_freischaltcode" };
@@ -46,10 +46,11 @@ export function freischaltenBauen({ daten, bereiche, personenMax = 10, amTagMax 
       const pass = crypto.randomBytes(32).toString("hex"); paesse.set(pass, { bereich, bis: Date.now() + PASS_MS });
       return { status: 200, pass };
     }),
-    /** Is this pass good for this kind of app? It is used up by `einloesen`. */
+    /** Is this pass good for this kind of app? */
     passGilt: (pass, bereich) => { const p = typeof pass === "string" && paesse.get(pass); return !!p && p.bis > Date.now() && p.bereich === bereich; },
     /** A pass becomes an access of its own. Null: too many people came in this way already, or too many today. */
-    einloesen: async (pass, bereich) => { const da = await ueberZiffern(bereich); if (da.length >= personenMax || da.filter((c) => Date.parse(c.erstellt) > Date.now() - 86400 * 1000).length >= amTagMax) return null; const z = await zugangNeu(bereich); paesse.delete(pass); return z; },
+    // The recipe book needs two Fächer (list and book): within the hour the same pass leads to the SAME access, never to a second one.
+    einloesen: async (pass, bereich) => { const p = paesse.get(pass), da = await ueberZiffern(bereich); if (p.kh) return da.some((c) => c.kh === p.kh) ? p.kh : null; if (da.length >= personenMax || da.filter((c) => Date.parse(c.erstellt) > Date.now() - 86400 * 1000).length >= amTagMax) return null; p.kh = await zugangNeu(bereich); return p.kh; },
 
     /** What a connected device may know about the digits. */
     lage: async (bereich, zugang) => { const d = await lesen(), x = d[bereich], mein = (await besitzer(d, bereich)) === zugang; return { gesetzt: !!x, darf: mein, ...(mein && x ? { ruht: ruht(x, bereich), personen: (await ueberZiffern(bereich)).length } : {}) }; },
