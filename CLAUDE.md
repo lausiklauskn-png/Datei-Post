@@ -48,6 +48,9 @@ node tests/gegenprobe.mjs      # 58 Fälle, jeder muss rot werden — mit dem ri
   oder der mit dem Hauptcode bestimmte (`PUT /api/freischalten/<bereich>`, Knopf in der Liste). Geht der Besitzer,
   rückt niemand von selbst nach; wer über die Ziffern kam, darf nie. 50 falsche Versuche in 30 Tagen (alle Adressen
   zusammen) → sie ruhen, bis der Besitzer sie neu setzt; ebenso, wenn ein Fehlversuch nicht notiert werden konnte.
+  Gäste eines gemeinsamen Buchs oder der Einkaufsliste haben dasselbe Fach wie der Besitzer: in der Küche gilt `/frei/`
+  darum nur mit `x-fach-besitz` (beim Anlegen genannt, auch ohne `bleibt`), sonst überall dort, wo das Fach eines hat.
+  Über der Grenze bleiben 20 MB für kleine Teile (≤ 256 KB), sonst könnte niemand mehr melden, was er geholt hat.
   Grenzen für so Zugelassene: 300 MB je Person, 1500 MB zusammen, zwei neue am Tag, zehn je Art, nichts Bleibendes,
   nach dem ersten Tag nie wieder benutzt → nach 14 Tagen weg. Die Ziffern wählt der Mensch und sie gelten, bis er sie
   ändert (Klaus: „zweimal eingeben, dann später nur einmal“), nicht nur kurz.
