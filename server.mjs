@@ -143,7 +143,8 @@ export function starten(cfg = einstellungen()) {
   const bk = briefkastenBauen({ daten: cfg.daten, bk: cfg.briefkasten, antwort, jsonKoerper, codeLesen, sperre: { gesperrt, fehler }, voll: () => platz(cfg.daten, cfg).voll,
     bereiche: BEREICHE, zugaenge: async () => (await alleCodes()).filter((c) => c.art === "akte"),
     // let in through the four digits: an access like any other, only that no invitation belongs to it
-    zugangNeu: async (bereich) => { const kh = sha256(zufall(32)); await jsonSchreiben(codeDatei(cfg.daten, kh), { art: "akte", status: "offen", erstellt: new Date().toISOString(), codeHaupt: null, fuer: [bereich], ziffern: true, dateiId: null, schluessel: null }); return kh; } });
+    zugangNeu: async (bereich) => { const kh = sha256(zufall(32)); await jsonSchreiben(codeDatei(cfg.daten, kh), { art: "akte", status: "offen", erstellt: new Date().toISOString(), codeHaupt: null, fuer: [bereich], ziffern: true, dateiId: null, schluessel: null }); return kh; },
+    zugangLoeschen: (kh) => fsp.rm(codeDatei(cfg.daten, kh), { force: true }) });
 
   async function dateiAnlegen(req, res, ip) {
     const b = await jsonKoerper(req);
@@ -454,6 +455,7 @@ export function starten(cfg = einstellungen()) {
       if ((m = url.match(/^\/api\/codes\/([0-9a-f]{16})$/)) && req.method === "DELETE") {
         const c = await codeNachId(m[1]);
         if (!c) return antwort(res, 404, {});
+        if (c.art === "akte") await bk.frei.zugangWeg(m[1]);   // first: once the access is gone nobody can tell that it was the owner's
         await fsp.rm(codeDatei(cfg.daten, c.kh), { force: true });
         if (c.art === "akte") await bk.widerrufen(m[1]);
         if (c.art === "kimsync") { // its videos go with it
@@ -464,7 +466,10 @@ export function starten(cfg = einstellungen()) {
         }
         return antwort(res, 200, { ok: true });
       }
-      if ((m = url.match(/^\/api\/freischalten\/([a-z]+)$/)) && BEREICHE.includes(m[1]) && req.method === "DELETE") { await bk.frei.loeschen(m[1]); return antwort(res, 200, { ok: true }); }
+      if ((m = url.match(/^\/api\/freischalten\/([a-z]+)$/)) && BEREICHE.includes(m[1]) && (req.method === "DELETE" || req.method === "PUT")) {
+        if (req.method === "DELETE") { await bk.frei.loeschen(m[1]); return antwort(res, 200, { ok: true }); }
+        const { status, ...aus } = await bk.frei.bestimmen(m[1], String((await jsonKoerper(req)).zugang || "")); return antwort(res, status, status === 200 ? { ok: true } : aus);
+      }
       if (url === "/api/abmelden" && req.method === "POST") {
         sitzungen.delete(String(req.headers.authorization || "").replace(/^Bearer /, ""));
         return antwort(res, 200, { ok: true });
