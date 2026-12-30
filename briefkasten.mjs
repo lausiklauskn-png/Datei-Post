@@ -98,9 +98,14 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
   // How much one person's Fächer hold together: counted afresh every ten minutes, in between what was added is added.
   const summen = new Map();
   const zugangBytes = async (zugang) => {
+    // the counting itself is remembered: several Fächer asking at once must share one sum, not each start its own
     let s = summen.get(zugang);
-    if (!s || s.bis <= Date.now()) { let n = 0; for (const x of zugang === "ziffern" ? (await alle()).filter((y) => y.m.ziffern) : await vonZugang(zugang)) n += await groesse(await teile(x.dir, x.m)); s = { n, bis: Date.now() + 600 * 1000 }; summen.set(zugang, s); }
-    return s;
+    if (!s || s.bis <= Date.now()) {
+      const neu = { bis: Date.now() + 600 * 1000 };
+      neu.fertig = (async () => { let n = 0; for (const x of zugang === "ziffern" ? (await alle()).filter((y) => y.m.ziffern) : await vonZugang(zugang)) n += await groesse(await teile(x.dir, x.m)); neu.n = n; return neu; })();
+      neu.fertig.catch(() => { if (summen.get(zugang) === neu) summen.delete(zugang); }); summen.set(zugang, neu); s = neu;
+    }
+    return s.fertig;
   };
   const summenVon = async (m) => m.ziffern ? [await zugangBytes(m.zugang), await zugangBytes("ziffern")] : [await zugangBytes(m.zugang)];
   const einzeln = async (t) => (await fsp.stat(t.datei).catch(() => ({ size: 0 }))).size;
@@ -148,7 +153,7 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
         const zugang = kh.slice(0, 16);
         if ((await vonZugang(zugang)).length >= bk.faecherJeZugang) return antwort(res, 409, { fehler: "zu_viele" });
         await fsp.mkdir(path.join(dir, "teile"), { recursive: true });
-        const jetzt = new Date().toISOString(); await metaSchreiben(dir, { token: sha256(b.token), zugang, ...(mitPass ? { ziffern: true } : {}), ...(tage ? { teilTage: tage } : {}), ...(bleibt ? { bleibt } : {}), ...(b.besitz ? { besitz: sha256(b.besitz) } : {}), erstellt: jetzt, benutzt: jetzt });
+        const jetzt = new Date().toISOString(); await metaSchreiben(dir, { token: sha256(b.token), zugang, ...(bereiche.includes(b.bereich) ? { bereich: b.bereich } : {}), ...(mitPass ? { ziffern: true } : {}), ...(tage ? { teilTage: tage } : {}), ...(bleibt ? { bleibt } : {}), ...(b.besitz ? { besitz: sha256(b.besitz) } : {}), erstellt: jetzt, benutzt: jetzt });
         antwort(res, 201, bleibt ? { ok: true, bleibt } : { ok: true, tage: bk.tage, teilTage: tage || bk.teilTage });
       });
     }
@@ -205,7 +210,10 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
     if (!tuer && (m = unter.match(/^\/frei\/([a-z]+)$/)) && bereiche.includes(m[1])) {
       // Guests of a shared book or list hold the same Fach as its owner. In the kitchen apps there are such
       // guests, so there only the owner's secret counts; elsewhere it counts where the Fach has one.
-      if ((f.m.besitz || m[1] === "kueche") && !(f.m.besitz && gleich(sha256(String(req.headers["x-fach-besitz"] || "")), f.m.besitz))) return req.method === "GET" ? antwort(res, 200, { gesetzt: (await frei.lage(m[1], f.m.zugang)).gesetzt, darf: false }) : antwort(res, 403, { fehler: "besitzer" });
+      // And a Fach speaks only for its own kind of app: a guest of the shopping list must not reach the digits for
+      // the files. Older ones carry no note; then the invitation tells it, if it was for one kind only.
+      const art = f.m.bereich || await frei.artVon(f.m.zugang), fremd = art ? art !== m[1] : !f.m.besitz;
+      if (fremd || (f.m.besitz || m[1] === "kueche") && !(f.m.besitz && gleich(sha256(String(req.headers["x-fach-besitz"] || "")), f.m.besitz))) return req.method === "GET" ? antwort(res, 200, { gesetzt: (await frei.lage(m[1], f.m.zugang)).gesetzt, darf: false }) : antwort(res, 403, { fehler: "besitzer" });
       if (req.method === "GET") return antwort(res, 200, await frei.lage(m[1], f.m.zugang));
       if (req.method !== "PUT" && req.method !== "DELETE") return antwort(res, 405, {});
       const { status, ...aus } = req.method === "PUT" ? await frei.setzen(m[1], f.m.zugang, (await jsonKoerper(req)).ziffern) : await frei.loeschen(m[1], f.m.zugang);
@@ -285,7 +293,7 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
   return {
     bearbeiten,
     uebersicht: async (zugang) => { const l = await vonZugang(zugang); let bytes = 0; for (const x of l) bytes += await groesse(await teile(x.dir, x.m)); return { faecher: l.filter((x) => !x.m.tuer).length, bleiben: l.filter((x) => x.m.bleibt && !x.m.ende).length, bytes }; },
-    frei: { uebersicht: frei.uebersicht, loeschen: (b) => frei.loeschen(b), bestimmen: frei.bestimmen, zugangWeg: frei.zugangWeg },
+    frei: { uebersicht: frei.uebersicht, loeschen: (b) => frei.loeschen(b), bestimmen: frei.bestimmen, zugangWeg: frei.zugangWeg, vonHand: frei.vonHand },
     widerrufen: async (zugang) => { for (const x of await vonZugang(zugang)) await beenden(x.dir, x.m); },
     aufraeumen: async (jetzt) => {
       let weg = 0;
