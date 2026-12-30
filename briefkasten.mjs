@@ -13,6 +13,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
+import { freischaltenBauen } from "./freischalten.mjs";
 
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const zufall = (n) => crypto.randomBytes(n).toString("hex");
@@ -30,13 +31,14 @@ export function briefkastenEinstellungen(env) {
     teilTageMax: Number(env.BRIEFKASTEN_TEIL_TAGE_MAX || 15),   // an app may ask for its own number when it opens a Fach (recipes: 15), never for more than this
     teilMax: Number(env.BRIEFKASTEN_TEIL_KB || 4096) * 1024,
     fachMax: Number(env.BRIEFKASTEN_FACH_MB || 600) * 1024 * 1024,
+    personenMax: Number(env.BRIEFKASTEN_PERSONEN || 10),   // let in through the four digits, per kind of app
     faecherJeZugang: Number(env.BRIEFKASTEN_FAECHER || 30),
     zugangMax: Number(env.BRIEFKASTEN_ZUGANG_MB || 3000) * 1024 * 1024,   // all of one person's Fächer together
     teileMax: 5000,
   };
 }
 
-export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, sperre, voll }) {
+export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, sperre, voll, bereiche, zugaenge, zugangNeu }) {
   const wurzel = path.join(daten, "briefkasten");
   fs.mkdirSync(wurzel, { recursive: true });
   const ordner = (fach) => path.join(wurzel, sha256(fach));   // the id itself is not on the disk
@@ -56,6 +58,7 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
     try { const h = await fsp.open(tmp, "w"); try { await h.writeFile(inhalt); await h.sync(); } finally { await h.close(); } await fsp.rename(tmp, ziel); }
     catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); throw e; }
   };
+  const frei = freischaltenBauen({ daten, bereiche, personenMax: bk.personenMax, zugaenge, zugangNeu, sicherSchreiben, nacheinander });
   const metaSchreiben = (dir, m) => sicherSchreiben(path.join(dir, "meta.json"), JSON.stringify(m));
   // Ended on purpose: the contents go, a note stays, so the other device can tell "ended" (410) from "lost" (404)
   const beenden = async (dir, m) => { await metaSchreiben(dir, { token: m.token, ...(m.tuer ? { tuer: m.tuer } : {}), ende: new Date().toISOString(), benutzt: new Date().toISOString() }); await fsp.rm(path.join(dir, "teile"), { recursive: true, force: true }); };
@@ -106,12 +109,21 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
     }
     const rest = url.slice("/api/briefkasten".length); let m;
 
+    // ── the four digits that stand in for an invitation ──
+    if ((m = rest.match(/^\/frei\/([a-z]+)$/)) && bereiche.includes(m[1]) && req.method === "POST") {
+      const schl = "frei:" + ip; if (sperre.gesperrt(schl)) return antwort(res, 429, { fehler: "gesperrt" });
+      const b = await jsonKoerper(req); if (!/^\d{4}$/.test(String(b.ziffern ?? ""))) return antwort(res, 400, { fehler: "vier_ziffern" });
+      const { status, ...aus } = await frei.pruefen(m[1], String(b.ziffern)); if (status === 403) sperre.fehler(schl);
+      return antwort(res, status, aus);
+    }
+
     if (rest === "/faecher" && req.method === "POST") {
       if (sperre.gesperrt(ip)) return antwort(res, 429, { fehler: "gesperrt" });
-      const b = await jsonKoerper(req), c = await codeLesen(b.kennung);
-      if (!c || c.art !== "akte" || c.status !== "offen") { sperre.fehler(ip); return antwort(res, 403, { fehler: "code" }); }
+      const b = await jsonKoerper(req), mitPass = b.pass !== undefined, c = mitPass ? null : await codeLesen(b.kennung);
+      if (mitPass) { if (!frei.passGilt(b.pass, b.bereich)) return antwort(res, 403, { fehler: "pass" }); }
+      else if (!c || c.art !== "akte" || c.status !== "offen") { sperre.fehler(ip); return antwort(res, 403, { fehler: "code" }); }
       // Klaus 2026-12-29: whoever is let in for the recipes is not let in for the files (akten). Older accesses have no such list and open everything.
-      if (Array.isArray(c.fuer) && !c.fuer.includes(b.bereich)) return antwort(res, 403, { fehler: "bereich" });
+      if (Array.isArray(c?.fuer) && !c.fuer.includes(b.bereich)) return antwort(res, 403, { fehler: "bereich" });
       if (!hex(b.fach, 32) || !hex(b.token, 64)) return antwort(res, 400, { fehler: "fach" });
       const tage = b.teilTage;   // left out: the usual number
       if (tage !== undefined && !(Number.isInteger(tage) && tage >= 1 && tage <= bk.teilTageMax)) return antwort(res, 400, { fehler: "tage" });
@@ -120,8 +132,11 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
       const bleibt = b.bleibt === true; if (bleibt && (!hex(b.besitz, 64) || tage !== undefined)) return antwort(res, 400, { fehler: "besitz" });
       if (voll()) return antwort(res, 507, { fehler: "voll" });
       return nacheinander("zugang", async () => {
-        const dir = ordner(b.fach), zugang = c.kh.slice(0, 16);
+        const dir = ordner(b.fach);
         if (fs.existsSync(dir)) return antwort(res, 409, { fehler: "doppelt" });
+        if (mitPass && !frei.passGilt(b.pass, b.bereich)) return antwort(res, 403, { fehler: "pass" });   // used meanwhile
+        const kh = mitPass ? await frei.einloesen(b.pass, b.bereich) : c.kh; if (!kh) return antwort(res, 409, { fehler: "personen" });
+        const zugang = kh.slice(0, 16);
         if ((await vonZugang(zugang)).length >= bk.faecherJeZugang) return antwort(res, 409, { fehler: "zu_viele" });
         await fsp.mkdir(path.join(dir, "teile"), { recursive: true });
         const jetzt = new Date().toISOString(); await metaSchreiben(dir, { token: sha256(b.token), zugang, ...(tage ? { teilTage: tage } : {}), ...(bleibt ? { bleibt, besitz: sha256(b.besitz) } : {}), erstellt: jetzt, benutzt: jetzt });
@@ -175,6 +190,14 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
         const jetzt = new Date().toISOString(); await metaSchreiben(dir, { token: sha256(b.token), zugang: f.m.zugang, tuer: sha256(fach),   /* whose door it is: it ends together with its Fach */ ...(f.m.teilTage ? { teilTage: f.m.teilTage } : {}), erstellt: jetzt, benutzt: jetzt });
         antwort(res, 201, { ok: true });
       });
+    }
+
+    // The digits belong to the access that set them first; a door is no way to them.
+    if (!tuer && (m = unter.match(/^\/frei\/([a-z]+)$/)) && bereiche.includes(m[1])) {
+      if (req.method === "GET") return antwort(res, 200, await frei.lage(m[1], f.m.zugang));
+      if (req.method !== "PUT" && req.method !== "DELETE") return antwort(res, 405, {});
+      const { status, ...aus } = req.method === "PUT" ? await frei.setzen(m[1], f.m.zugang, (await jsonKoerper(req)).ziffern) : await frei.loeschen(m[1], f.m.zugang);
+      return antwort(res, status, status === 200 ? { ok: true } : aus);
     }
 
     if (unter === "/raum") {
@@ -250,7 +273,8 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
   return {
     bearbeiten,
     uebersicht: async (zugang) => { const l = await vonZugang(zugang); let bytes = 0; for (const x of l) bytes += await groesse(await teile(x.dir, x.m)); return { faecher: l.filter((x) => !x.m.tuer).length, bleiben: l.filter((x) => x.m.bleibt && !x.m.ende).length, bytes }; },
-    widerrufen: async (zugang) => { for (const x of await vonZugang(zugang)) await beenden(x.dir, x.m); },
+    frei: { uebersicht: frei.uebersicht, loeschen: (b) => frei.loeschen(b) },
+    widerrufen: async (zugang) => { await frei.zugangWeg(zugang); for (const x of await vonZugang(zugang)) await beenden(x.dir, x.m); },
     aufraeumen: async (jetzt) => {
       let weg = 0;
       for (const x of await alle()) {

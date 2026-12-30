@@ -280,3 +280,72 @@ test("Briefkasten: eine Tür (eigener Code) antwortet nur auf ihrem Weg, und Rat
     const dir = path.join(a.daten, "briefkasten"); assert.equal((await a.api(`/api/briefkasten/${f.id}`, { method: "DELETE", fach: f })).status, 200); assert.deepEqual(fs.readdirSync(dir).map((d) => fs.readdirSync(path.join(dir, d)).join()), ["meta.json", "meta.json"], "the door ends with its Fach, whoever ends it");
   } finally { Date.now = echt; a.zu(); }
 });
+
+const FREI = "/api/briefkasten/frei/akten", raten = (a, ziffern, ip, pfad = FREI) => a.api(pfad, { method: "POST", body: { ziffern }, headers: { "x-forwarded-for": ip } });
+const mitPass = async (a, pass, bereich = "akten") => { const f = { id: hex(16), token: hex(32) }, r = await a.api("/api/briefkasten/faecher", { method: "POST", body: { pass, bereich, fach: f.id, token: f.token } }); return { ...f, status: r.status, fehler: r.daten.fehler }; };
+
+test("Freischaltcode: vier Ziffern ersetzen die Einladung, geben aber nur einen eigenen leeren Platz", async () => {
+  const a = await aufbau();
+  try {
+    const klaus = await a.neuesFach(), p = `/api/briefkasten/${klaus.id}/frei/akten`;
+    await a.api(`/api/briefkasten/${klaus.id}/teil/${TEIL}`, { method: "PUT", fach: klaus, stand: 0, body: blob("geheim") });
+    assert.equal((await raten(a, "2580", "1.1.1.1")).daten.fehler, "kein_freischaltcode");
+    assert.deepEqual((await a.api(p, { fach: klaus })).daten, { gesetzt: false, darf: true });
+    for (const [z, f] of [["12", "vier_ziffern"], ["12a4", "vier_ziffern"], ["1234", "leicht"], ["7777", "leicht"]]) assert.equal((await a.api(p, { method: "PUT", fach: klaus, body: { ziffern: z } })).daten.fehler, f, z);
+    assert.equal((await a.api(p, { method: "PUT", fach: klaus, body: { ziffern: "2580" } })).status, 200);
+    assert.ok(!fs.readFileSync(path.join(a.daten, "freischalten.json"), "utf8").includes("2580"), "die Ziffern liegen nicht lesbar da");
+    const r = await raten(a, "2580", "1.1.1.1"); assert.equal(r.status, 200); assert.deepEqual(Object.keys(r.daten), ["pass"], "nur ein Pass, nichts über andere");
+    assert.equal((await mitPass(a, r.daten.pass, "kueche")).fehler, "pass", "gilt nicht für andere Apps");
+    const freund = await mitPass(a, r.daten.pass); assert.equal(freund.status, 201);
+    assert.deepEqual((await a.api(`/api/briefkasten/${freund.id}`, { fach: freund })).daten, { teile: {} }, "leer");
+    assert.equal((await a.api(`/api/briefkasten/${klaus.id}`, { fach: freund })).status, 403);
+    assert.equal((await mitPass(a, r.daten.pass)).fehler, "pass", "ein Pass gilt einmal");
+    assert.equal((await mitPass(a, hex(32))).fehler, "pass");
+    // zwei gleichzeitig mit demselben Pass
+    const q = (await raten(a, "2580", "1.1.1.1")).daten.pass, zwei = await Promise.all([mitPass(a, q), mitPass(a, q)]); assert.deepEqual(zwei.map((x) => x.status).sort(), [201, 403]);
+    // sein eigener Zugang: Klaus' Zugang zu beenden läßt ihn stehen, und umgekehrt
+    const l = (await a.api("/api/liste", { token: a.token })).daten; assert.equal(l.akteCodes.filter((c) => c.ziffern).length, 2); assert.equal(l.freischalten.akten.ruht, false);
+    await a.api("/api/codes/" + l.akteCodes.find((c) => !c.ziffern).id, { method: "DELETE", token: a.token });
+    assert.equal((await a.api(`/api/briefkasten/${freund.id}`, { fach: freund })).status, 200);
+    assert.equal((await raten(a, "2580", "1.1.1.1")).daten.fehler, "kein_freischaltcode", "mit dem Besitzer gehen auch seine Ziffern");
+  } finally { a.zu(); }
+});
+
+test("Freischaltcode: nur wer ihn gesetzt hat, darf ihn ändern, wer über die Ziffern kam nie", async () => {
+  const a = await aufbau();
+  try {
+    const klaus = await a.neuesFach(), pf = (f, b = "akten") => `/api/briefkasten/${f.id}/frei/${b}`, setze = (f, ziffern, b) => a.api(pf(f, b), { method: "PUT", fach: f, body: { ziffern } });
+    await setze(klaus, "2580");
+    const freund = await mitPass(a, (await raten(a, "2580", "1.1.1.1")).daten.pass);
+    assert.equal((await setze(freund, "9713")).daten.fehler, "besitzer"); assert.equal((await a.api(pf(freund), { method: "DELETE", fach: freund })).daten.fehler, "besitzer");
+    assert.deepEqual((await a.api(pf(freund), { fach: freund })).daten, { gesetzt: true, darf: false });
+    // ein anderer mit eigener Einladung auch nicht
+    const code = K.neuerCode(); await a.api("/api/akte-codes", { method: "POST", token: a.token, body: { kennung: await kennungVon(code), codeHaupt: "QUJD", fuer: ["kueche"] } });
+    const andere = { id: hex(16), token: hex(32) }; assert.equal((await a.api("/api/briefkasten/faecher", { method: "POST", body: { kennung: await kennungVon(code), bereich: "kueche", fach: andere.id, token: andere.token } })).status, 201);
+    assert.equal((await setze(andere, "9713")).daten.fehler, "besitzer"); assert.equal((await setze(andere, "9713", "kueche")).status, 200, "für seine Apps schon");
+    // auch nicht mit einer eigenen Einladung für dieselbe Art von App
+    const c2 = K.neuerCode(); await a.api("/api/akte-codes", { method: "POST", token: a.token, body: { kennung: await kennungVon(c2), codeHaupt: "QUJD", fuer: ["akten"] } });
+    const dritte = { id: hex(16), token: hex(32) }; await a.api("/api/briefkasten/faecher", { method: "POST", body: { kennung: await kennungVon(c2), bereich: "akten", fach: dritte.id, token: dritte.token } });
+    assert.equal((await setze(dritte, "9713")).daten.fehler, "besitzer"); assert.equal((await a.api(pf(dritte), { method: "DELETE", fach: dritte })).daten.fehler, "besitzer");
+    assert.equal((await setze(klaus, "4711")).status, 200); assert.equal((await raten(a, "2580", "1.1.1.1")).status, 403); assert.equal((await raten(a, "4711", "1.1.1.1")).status, 200);
+    // ohne Ziffern: auch dann darf der Freund sie nicht neu setzen
+    assert.equal((await a.api("/api/freischalten/akten", { method: "DELETE" })).status, 401); assert.equal((await a.api("/api/freischalten/akten", { method: "DELETE", token: a.token })).status, 200);
+    assert.equal((await setze(freund, "9713")).daten.fehler, "besitzer"); assert.equal((await setze(klaus, "2580")).status, 200);
+  } finally { a.zu(); }
+});
+
+test("Freischaltcode: Raten zählt über alle Adressen, danach ruhen die Ziffern, bis der Besitzer sie neu setzt", async () => {
+  const a = await aufbau({ BRIEFKASTEN_PERSONEN: "2" });
+  try {
+    const klaus = await a.neuesFach(), p = `/api/briefkasten/${klaus.id}/frei/akten`; await a.api(p, { method: "PUT", fach: klaus, body: { ziffern: "2580" } });
+    for (let i = 0; i < 50; i++) assert.equal((await raten(a, String(3000 + i), `2.2.2.${i}`)).status, 403);
+    assert.equal((await raten(a, "2580", "9.9.9.9")).daten.fehler, "ruht", "auch die richtigen"); assert.equal((await a.api(p, { fach: klaus })).daten.ruht, true);
+    await a.api(p, { method: "PUT", fach: klaus, body: { ziffern: "2580" } });
+    const paesse = []; for (let i = 0; i < 3; i++) paesse.push((await raten(a, "2580", "9.9.9.9")).daten.pass);
+    assert.deepEqual([(await mitPass(a, paesse[0])).status, (await mitPass(a, paesse[1])).status, (await mitPass(a, paesse[2])).fehler], [201, 201, "personen"]);
+    // alte Fehlversuche verjähren
+    const d = path.join(a.daten, "freischalten.json"), x = JSON.parse(fs.readFileSync(d, "utf8")); x.akten.falsch = Array(60).fill(Date.now() - 31 * 86400000); fs.writeFileSync(d, JSON.stringify(x)); assert.equal((await raten(a, "2580", "9.9.9.9")).status, 200);
+    // eine Adresse allein wird schon früher gesperrt
+    let st = 0; for (let i = 0; i < 12 && st !== 429; i++) st = (await raten(a, String(4000 + i), "3.3.3.3")).status; assert.equal(st, 429);
+  } finally { a.zu(); }
+});

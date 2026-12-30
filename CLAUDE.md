@@ -42,6 +42,11 @@ node tests/gegenprobe.mjs      # 58 Fälle, jeder muss rot werden — mit dem ri
   CORS nur für `KIMSYNC_HERKUNFT`, **nie `*`**; Ablauf `KIMSYNC_TAGE`, danach 410
   und Aufräumen; halbfertig → 410; Widerruf nimmt die Videos mit. Der Code
   steht nie im Text zum Weitergeben und nie auf dem Knopf.
+- **Freischaltcode** (2026-12-30, `freischalten.mjs`): vier Ziffern statt einer Einladung. Wer sie kennt, bekommt
+  über `POST /api/briefkasten/frei/<akten|kueche>` einen Pass (eine Stunde, einmal) und damit einen EIGENEN Zugang,
+  nie fremde Daten. Setzen und ändern: `PUT /<fach>/frei/<bereich>`, nur der Zugang, der sie zuerst gesetzt hat;
+  wer selbst über die Ziffern kam, nie. 50 falsche Versuche in 30 Tagen (alle Adressen zusammen) → sie ruhen, bis
+  der Besitzer sie neu setzt. Höchstens 10 Leute je Art. Löschen mit dem Hauptcode in der Liste.
 - **Briefkasten** (2026-12-29, `briefkasten.mjs`, `/api/briefkasten/…`,
   `tests/briefkasten.test.mjs`): die Private Akte gleicht ihr Haushaltsbuch
   zwischen Handy und Tablet ab. Der Server legt nur verschlüsselte Teile ab;
