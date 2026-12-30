@@ -138,7 +138,7 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
       return nacheinander("zugang", async () => {
         const dir = ordner(b.fach);
         if (fs.existsSync(dir)) return antwort(res, 409, { fehler: "doppelt" });
-        if (mitPass && !frei.passGilt(b.pass, b.bereich)) return antwort(res, 403, { fehler: "pass" });   // used meanwhile
+        if (mitPass && !frei.passGilt(b.pass, b.bereich)) return antwort(res, 403, { fehler: "pass" });   // digits changed meanwhile
         const kh = mitPass ? await frei.einloesen(b.pass, b.bereich) : c.kh; if (!kh) return antwort(res, 409, { fehler: "personen" });
         const zugang = kh.slice(0, 16);
         if ((await vonZugang(zugang)).length >= bk.faecherJeZugang) return antwort(res, 409, { fehler: "zu_viele" });

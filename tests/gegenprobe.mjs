@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 
 const WURZEL = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const FAELLE = [
+  ["Freischaltcode: ein zurückgezogener Zugang kommt mit dem Pass zurück", "freischalten.mjs", "da.some((c) => c.kh === p.kh) ? p.kh : null", "p.kh", "Freischaltcode: vier"],
   ["Freischaltcode: nach dem Besitzer rückt der nächste nach", "freischalten.mjs", 'd.besitzer = { ...d.besitzer, [b]: "" };', "", "Freischaltcode: nur wer"],
   ["Freischaltcode: ein nicht notierter Fehlversuch bleibt folgenlos", "freischalten.mjs", "catch (e) { ungezaehlt.add(bereich); throw e; }", "catch (e) { throw e; }", "aufschreiben"],
   ["Freischaltcode: so viel Platz wie ein Eingeladener", "briefkasten.mjs", "(m.ziffern ? bk.ziffernMax : bk.zugangMax)", "bk.zugangMax", "wenig Platz"],
@@ -24,7 +25,7 @@ const FAELLE = [
   ["Freischaltcode: falsche Ziffern gehen auch", "freischalten.mjs", 'if (!crypto.timingSafeEqual(await scrypt(ziffern, x.salz), Buffer.from(x.hash, "hex"))) {', "if (false) {", "Freischaltcode: Raten"],
   ["Freischaltcode: wer über die Ziffern kam, darf sie setzen", "freischalten.mjs", " && !c.ziffern && (!Array", " && (!Array", "Freischaltcode: nur wer"],
   ["Freischaltcode: ein anderer Zugang darf sie ändern", "freischalten.mjs", 'if ((await besitzer(d, bereich)) !== zugang) return { status: 403, fehler: "besitzer" };\n      const salz', "const salz", "Freischaltcode: nur wer"],
-  ["Freischaltcode: ein Pass gilt immer wieder", "freischalten.mjs", "const z = await zugangNeu(bereich); paesse.delete(pass); return z;", "return zugangNeu(bereich);", "Freischaltcode: vier"],
+  ["Freischaltcode: ein Pass gibt mehrere Zugänge", "freischalten.mjs", "p.kh = await zugangNeu(bereich); return p.kh;", "return zugangNeu(bereich);", "Freischaltcode: vier"],
   ["Freischaltcode: der Freund landet im Zugang des Besitzers", "server.mjs", "const kh = sha256(zufall(32)); await jsonSchreiben", 'const kh = (await alleCodes()).find((c) => c.art === "akte").kh; await jsonSchreiben', "Freischaltcode: vier"],
   ["Freischaltcode: beliebig viele Leute", "freischalten.mjs", "da.length >= personenMax ||", "false ||", "Freischaltcode: Raten"],
   ["Freischaltcode: die Ziffern bleiben, wenn ihr Besitzer geht", "server.mjs", 'if (c.art === "akte") await bk.frei.zugangWeg(m[1]);', "", "Freischaltcode: vier"],
