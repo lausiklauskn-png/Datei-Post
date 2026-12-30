@@ -287,7 +287,7 @@ const mitPass = async (a, pass, bereich = "akten") => { const f = { id: hex(16),
 test("Freischaltcode: vier Ziffern ersetzen die Einladung, geben aber nur einen eigenen leeren Platz", async () => {
   const a = await aufbau();
   try {
-    const klaus = await a.neuesFach(), p = `/api/briefkasten/${klaus.id}/frei/akten`;
+    const klaus = await a.neuesFach({ bereich: "akten" }), p = `/api/briefkasten/${klaus.id}/frei/akten`;
     await a.api(`/api/briefkasten/${klaus.id}/teil/${TEIL}`, { method: "PUT", fach: klaus, stand: 0, body: blob("geheim") });
     assert.equal((await raten(a, "2583", "1.1.1.1")).daten.fehler, "kein_freischaltcode");
     assert.deepEqual((await a.api(p, { fach: klaus })).daten, { gesetzt: false, darf: true });
@@ -316,7 +316,7 @@ test("Freischaltcode: vier Ziffern ersetzen die Einladung, geben aber nur einen 
 test("Freischaltcode: nur wer ihn gesetzt hat, darf ihn ändern, wer über die Ziffern kam nie", async () => {
   const a = await aufbau();
   try {
-    const klaus = await a.neuesFach(), pf = (f, b = "akten") => `/api/briefkasten/${f.id}/frei/${b}`, setze = (f, ziffern, b) => a.api(pf(f, b), { method: "PUT", fach: f, body: { ziffern } });
+    const klaus = await a.neuesFach({ bereich: "akten" }), pf = (f, b = "akten") => `/api/briefkasten/${f.id}/frei/${b}`, setze = (f, ziffern, b) => a.api(pf(f, b), { method: "PUT", fach: f, body: { ziffern } });
     await setze(klaus, "2583");
     const freund = await mitPass(a, (await raten(a, "2583", "1.1.1.1")).daten.pass);
     assert.equal((await setze(freund, "9713")).daten.fehler, "besitzer"); assert.equal((await a.api(pf(freund), { method: "DELETE", fach: freund })).daten.fehler, "besitzer");
@@ -346,7 +346,7 @@ test("Freischaltcode: nur wer ihn gesetzt hat, darf ihn ändern, wer über die Z
 test("Freischaltcode: Raten zählt über alle Adressen, danach ruhen die Ziffern, bis der Besitzer sie neu setzt", async () => {
   const a = await aufbau({ BRIEFKASTEN_PERSONEN: "2", BRIEFKASTEN_PERSONEN_TAG: "9" });
   try {
-    const klaus = await a.neuesFach(), p = `/api/briefkasten/${klaus.id}/frei/akten`; await a.api(p, { method: "PUT", fach: klaus, body: { ziffern: "2583" } });
+    const klaus = await a.neuesFach({ bereich: "akten" }), p = `/api/briefkasten/${klaus.id}/frei/akten`; await a.api(p, { method: "PUT", fach: klaus, body: { ziffern: "2583" } });
     for (let i = 0; i < 50; i++) assert.equal((await raten(a, String(3000 + i), `2.2.2.${i}`)).status, 403);
     assert.equal((await raten(a, "2583", "9.9.9.9")).daten.fehler, "ruht", "auch die richtigen"); assert.equal((await a.api(p, { fach: klaus })).daten.ruht, true);
     await a.api(p, { method: "PUT", fach: klaus, body: { ziffern: "2583" } });
@@ -362,7 +362,7 @@ test("Freischaltcode: Raten zählt über alle Adressen, danach ruhen die Ziffern
 test("Freischaltcode: wer so hereinkommt, bekommt wenig Platz, nichts Bleibendes, zwei am Tag, und Unbenutztes geht weg", async () => {
   const a = await aufbau({ BRIEFKASTEN_ZIFFERN_MB: "0.001", BRIEFKASTEN_ZIFFERN_ALLE_MB: "0.0018", BRIEFKASTEN_RESERVE_MB: "0.0002" });
   try {
-    const klaus = await a.neuesFach(), viel = new Uint8Array(900), lege = (f, n, stand = 0, body = viel) => a.api(`/api/briefkasten/${f.id}/teil/${n.repeat(16)}`, { method: "PUT", fach: f, stand, body });
+    const klaus = await a.neuesFach({ bereich: "akten" }), viel = new Uint8Array(900), lege = (f, n, stand = 0, body = viel) => a.api(`/api/briefkasten/${f.id}/teil/${n.repeat(16)}`, { method: "PUT", fach: f, stand, body });
     await a.api(`/api/briefkasten/${klaus.id}/frei/akten`, { method: "PUT", fach: klaus, body: { ziffern: "2583" } }); const pass = async () => (await raten(a, "2583", "1.1.1.1")).daten.pass;
     const f = { id: hex(16), token: hex(32) }; assert.equal((await a.api("/api/briefkasten/faecher", { method: "POST", body: { pass: await pass(), bereich: "akten", fach: f.id, token: f.token, bleibt: true, besitz: hex(32) } })).daten.fehler, "bleibt");
     const eins = await mitPass(a, await pass()), zwei = await mitPass(a, await pass()); assert.deepEqual([eins.status, zwei.status, (await mitPass(a, await pass())).fehler], [201, 201, "personen"], "zwei am Tag");
@@ -385,9 +385,30 @@ test("Freischaltcode: wer so hereinkommt, bekommt wenig Platz, nichts Bleibendes
 test("Freischaltcode: läßt sich ein Fehlversuch nicht aufschreiben, ruhen die Ziffern", async () => {
   const a = await aufbau(), offen = fs.promises.open, still = console.error;
   try {
-    const klaus = await a.neuesFach(), p = `/api/briefkasten/${klaus.id}/frei/akten`; await a.api(p, { method: "PUT", fach: klaus, body: { ziffern: "2583" } });
+    const klaus = await a.neuesFach({ bereich: "akten" }), p = `/api/briefkasten/${klaus.id}/frei/akten`; await a.api(p, { method: "PUT", fach: klaus, body: { ziffern: "2583" } });
     console.error = () => {}; fs.promises.open = (d, ...r) => String(d).includes("freischalten.json") ? Promise.reject(Object.assign(new Error("voll"), { code: "ENOSPC" })) : offen(d, ...r);
     assert.equal((await raten(a, "3001", "1.1.1.1")).status, 500); assert.equal((await raten(a, "2583", "1.1.1.2")).daten.fehler, "ruht", "auch die richtigen");
     fs.promises.open = offen; assert.equal((await raten(a, "2583", "1.1.1.3")).daten.fehler, "ruht"); await a.api(p, { method: "PUT", fach: klaus, body: { ziffern: "2583" } }); assert.equal((await raten(a, "2583", "1.1.1.4")).status, 200);
   } finally { fs.promises.open = offen; console.error = still; a.zu(); }
+});
+
+test("Freischaltcode: ein Fach spricht nur für seine Art von App, auch wenn der Zugang für alles gilt", async () => {
+  const a = await aufbau();
+  try {
+    const besitz = hex(32), frage = async (f, b, method, h = "") => { const r = await a.api(`/api/briefkasten/${f.id}/frei/${b}`, { method, fach: f, body: method === "PUT" ? { ziffern: "2583" } : undefined, headers: h ? { "x-fach-besitz": h } : {} }); return method === "GET" ? r.daten.darf : r.status; };
+    const F = { akten: await a.neuesFach({ bereich: "akten" }), liste: await a.neuesFach({ bereich: "kueche" }), buch: await a.neuesFach({ bereich: "kueche", besitz }), alt: await a.neuesFach(), altBesitz: await a.neuesFach({ bleibt: true, besitz }) };
+    const aus = {}; for (const [n, f] of Object.entries(F)) for (const b of ["akten", "kueche"]) for (const h of ["", besitz, hex(32)]) for (const m of ["GET", "PUT", "DELETE"]) (aus[`${n} ${b} ${h === besitz ? "mit" : h ? "falsch" : "ohne"}`] ||= []).push(await frage(f, b, m, h));
+    const geht = Object.entries(aus).filter(([, x]) => x.some((y) => y === true || y === 200)).map(([k, x]) => (assert.deepEqual(x, [true, 200, 200], k), k)); assert.deepEqual(geht, ["akten akten ohne", "akten akten mit", "akten akten falsch", "buch kueche mit", "altBesitz akten mit", "altBesitz kueche mit"]);
+    // alt, aber die Einladung galt nur für eine Art: dann steht sie fest
+    const code = K.neuerCode(); await a.api("/api/akte-codes", { method: "POST", token: a.token, body: { kennung: await kennungVon(code), codeHaupt: "QUJD", fuer: ["akten"] } }); const f = { id: hex(16), token: hex(32) }; await a.api("/api/briefkasten/faecher", { method: "POST", body: { kennung: await kennungVon(code), bereich: "akten", fach: f.id, token: f.token } });
+    const meta = path.join(a.daten, "briefkasten", crypto.createHash("sha256").update(f.id).digest("hex"), "meta.json"), m = JSON.parse(fs.readFileSync(meta, "utf8")); delete m.bereich; fs.writeFileSync(meta, JSON.stringify(m));
+    await a.api("/api/freischalten/akten", { method: "PUT", token: a.token, body: { zugang: m.zugang } }); assert.equal(await frage(f, "akten", "PUT"), 200); assert.equal(await frage(f, "kueche", "GET"), false);
+    // sonst mit dem Hauptcode, gleich dort
+    const hand = (ziffern, token = a.token) => a.api("/api/freischalten/kueche", { method: "PUT", token, body: { ziffern } }); assert.equal((await hand("6194", "x")).status, 401); assert.equal((await hand("1234")).daten.fehler, "leicht"); assert.equal((await hand("6194")).status, 200); assert.equal((await raten(a, "6194", "1.1.1.1", "/api/briefkasten/frei/kueche")).status, 200);
+  } finally { a.zu(); }
+});
+
+test("Briefkasten: mehrere Fächer, die zugleich zum ersten Mal fragen, teilen sich eine Summe", async () => {
+  const a = await aufbau({ BRIEFKASTEN_ZUGANG_MB: String(2500 / 1024 / 1024), BRIEFKASTEN_RESERVE_MB: "0" });
+  try { const f = []; for (let i = 0; i < 8; i++) f.push(await a.neuesFach()); const r = await Promise.all(f.map((x) => a.api(`/api/briefkasten/${x.id}/teil/${TEIL}`, { method: "PUT", fach: x, stand: 0, body: new Uint8Array(1000) }))); assert.deepEqual(r.map((x) => x.status).sort(), [200, 200, 507, 507, 507, 507, 507, 507]); } finally { a.zu(); }
 });

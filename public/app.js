@@ -45,6 +45,8 @@ const FEHLER = {
   voll: "Der Speicher auf dem Server ist voll. Der Absender muss erst Platz schaffen.",
   zu_gross: "Die Datei ist größer, als der Server annimmt.",
   falsch: "Der Hauptcode stimmt nicht.",
+  vier_ziffern: "Bitte genau vier Ziffern.",
+  leicht: "Diese vier Ziffern sind zu leicht zu erraten. Bitte andere.",
   kein_hauptcode: "Auf dem Server ist noch kein Hauptcode eingerichtet.",
 };
 async function api(pfad, opt = {}) {
@@ -463,7 +465,10 @@ async function listeZeichnen() {
   for (const c of az) {
     const name = c.nameHaupt ? await K.textAuspacken(c.nameHaupt, sitzung.schluessel, "name").catch(() => "") : "";
     ak.append(el("li", {}, el("b", {}, c.ziffern ? "Über die vier Ziffern" : name || "Ohne Namen"), ` · ${!c.fuer ? "alle Apps" : c.fuer.includes("akten") ? "Akten" : "Rezeptbuch und Mixarium"} · seit ${datum(c.erstellt)} · ${c.faecher ? groesse(c.bytes) + (c.bleiben ? `, ${c.bleiben} × gemeinsame Bücher` : "") : "noch nicht benutzt"} `,
-      ...Object.entries(daten.freischalten || {}).filter(([b]) => !c.ziffern && (!c.fuer || c.fuer.includes(b))).map(([b, x]) => { const was = b === "akten" ? "Akten" : "Rezepte"; return x.besitzer === c.id ? el("span", { "data-ziffern-von": b }, `· legt die vier Ziffern für ${was} fest `) : el("button", { "data-ziffern-geben": b, onclick: async () => {
+      ...Object.entries(daten.freischalten || {}).filter(([b]) => !c.ziffern && (!c.fuer || c.fuer.includes(b))).map(([b, x]) => { const was = b === "akten" ? "Akten" : "Rezepte"; return x.besitzer === c.id ? el("span", { "data-ziffern-von": b }, `· legt die vier Ziffern für ${was} fest `, el("button", { "data-ziffern-setzen": b, onclick: async () => {
+        const z = prompt("Vier Ziffern, mit denen andere auf diesen Server kommen. Sie öffnen keine Daten."); if (z === null) return;
+        try { await api("/api/freischalten/" + b, { method: "PUT", body: { ziffern: z.trim() } }); await listeZeichnen(); melden("Die vier Ziffern gelten jetzt."); } catch (e) { melden(e.message, "fehler"); }
+      } }, x.gesetzt ? "Ziffern ändern" : "Ziffern festlegen")) : el("button", { "data-ziffern-geben": b, onclick: async () => {
         if (x.gesetzt && !confirm("Die vier Ziffern, die jetzt gelten, werden damit gelöscht. Diese Person legt neue fest. Weiter?")) return;
         try { await api("/api/freischalten/" + b, { method: "PUT", body: { zugang: c.id } }); await listeZeichnen(); } catch (e) { melden(e.message, "fehler"); }
       } }, `darf die vier Ziffern festlegen (${was})`); }), " ",

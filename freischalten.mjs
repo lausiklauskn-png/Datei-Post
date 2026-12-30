@@ -32,7 +32,7 @@ export function freischaltenBauen({ daten, bereiche, personenMax = 10, amTagMax 
   const passWeg = (bereich) => { for (const [p, y] of paesse) if (y.bereich === bereich) paesse.delete(p); };
   const ueberZiffern = async (bereich) => (await zugaenge()).filter((c) => c.ziffern && c.status === "offen" && c.fuer?.includes(bereich));
 
-  return {
+  const selbst = {
     /** The digits, from somebody who has nothing yet. Right: a pass for one access, valid for an hour. */
     pruefen: (bereich, ziffern) => allein(async () => {
       const d = await lesen(), x = d[bereich];
@@ -52,6 +52,8 @@ export function freischaltenBauen({ daten, bereiche, personenMax = 10, amTagMax 
     // The recipe book needs two Fächer (list and book): within the hour the same pass leads to the SAME access, never to a second one.
     einloesen: async (pass, bereich) => { const p = paesse.get(pass), da = await ueberZiffern(bereich); if (p.kh) return da.some((c) => c.kh === p.kh) ? p.kh : null; if (da.length >= personenMax || da.filter((c) => Date.parse(c.erstellt) > Date.now() - 86400 * 1000).length >= amTagMax) return null; p.kh = await zugangNeu(bereich); return p.kh; },
 
+    /** What an invitation was for, if it was for one kind of app only. */
+    artVon: async (zugang) => { const f = (await zugaenge()).find((c) => c.kh.slice(0, 16) === zugang)?.fuer; return Array.isArray(f) && f.length === 1 ? f[0] : ""; },
     /** What a connected device may know about the digits. */
     lage: async (bereich, zugang) => { const d = await lesen(), x = d[bereich], mein = (await besitzer(d, bereich)) === zugang; return { gesetzt: !!x, darf: mein, ...(mein && x ? { ruht: ruht(x, bereich), personen: (await ueberZiffern(bereich)).length } : {}) }; },
     setzen: (bereich, zugang, ziffern) => allein(async () => {
@@ -68,8 +70,11 @@ export function freischaltenBauen({ daten, bereiche, personenMax = 10, amTagMax 
     }),
     /** The owner's access was withdrawn: his digits go with it. */
     zugangWeg: (zugang) => allein(async () => { const d = await lesen(); let da = false; for (const b of bereiche) if ((await besitzer(d, b)) === zugang) { delete d[b]; d.besitzer = { ...d.besitzer, [b]: "" }; da = true; passWeg(b); } if (da) await schreiben(d); }),
+    /** With the main code: set the digits right there, for the owner. */
+    vonHand: async (bereich, ziffern) => { const wer = await besitzer(await lesen(), bereich); return wer ? selbst.setzen(bereich, wer, ziffern) : { status: 400, fehler: "besitzer" }; },
     /** With the main code: this access may set the digits from now on. What somebody else had set is gone. */
     bestimmen: (bereich, zugang) => allein(async () => { const d = await lesen(), c = (await zugaenge()).find((y) => y.kh.slice(0, 16) === zugang); if (!darf(c, bereich)) return { status: 400, fehler: "besitzer" }; if ((await besitzer(d, bereich)) !== zugang) { delete d[bereich]; passWeg(bereich); } d.besitzer = { ...d.besitzer, [bereich]: zugang }; await schreiben(d); return { status: 200 }; }),
     uebersicht: async () => { const d = await lesen(), aus = {}; for (const b of bereiche) aus[b] = { besitzer: await besitzer(d, b), ...(d[b] ? { gesetzt: d[b].gesetzt, ruht: ruht(d[b], b) } : {}) }; return aus; },
   };
+  return selbst;
 }

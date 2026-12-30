@@ -468,7 +468,7 @@ export function starten(cfg = einstellungen()) {
       }
       if ((m = url.match(/^\/api\/freischalten\/([a-z]+)$/)) && BEREICHE.includes(m[1]) && (req.method === "DELETE" || req.method === "PUT")) {
         if (req.method === "DELETE") { await bk.frei.loeschen(m[1]); return antwort(res, 200, { ok: true }); }
-        const { status, ...aus } = await bk.frei.bestimmen(m[1], String((await jsonKoerper(req)).zugang || "")); return antwort(res, status, status === 200 ? { ok: true } : aus);
+        const b = await jsonKoerper(req), { status, ...aus } = b.ziffern !== undefined ? await bk.frei.vonHand(m[1], String(b.ziffern)) : await bk.frei.bestimmen(m[1], String(b.zugang || "")); return antwort(res, status, status === 200 ? { ok: true } : aus);
       }
       if (url === "/api/abmelden" && req.method === "POST") {
         sitzungen.delete(String(req.headers.authorization || "").replace(/^Bearer /, ""));

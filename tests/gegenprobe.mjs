@@ -10,7 +10,10 @@ import { execFileSync } from "node:child_process";
 
 const WURZEL = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const FAELLE = [
-  ["Freischaltcode: Gäste eines Buchs setzen die Ziffern", "briefkasten.mjs", 'if ((f.m.besitz || m[1] === "kueche") &&', "if (false &&", "Freischaltcode: nur wer"],
+  ["Freischaltcode: ein Fach spricht auch für andere Apps", "briefkasten.mjs", "fremd = art ? art !== m[1] : !f.m.besitz;", "fremd = false;", "seine Art von App"],
+  ["Freischaltcode: ein altes Fach ohne Vermerk darf", "briefkasten.mjs", "art !== m[1] : !f.m.besitz;", "art !== m[1] : false;", "seine Art von App"],
+  ["Briefkasten: jedes Fach zählt für sich", "briefkasten.mjs", "summen.set(zugang, neu); s = neu;", "neu.fertig.then(() => summen.set(zugang, neu)); s = neu;", "teilen sich eine Summe"],
+  ["Freischaltcode: Gäste eines Buchs setzen die Ziffern", "briefkasten.mjs", 'if (fremd || (f.m.besitz || m[1] === "kueche") &&', "if (fremd || false &&", "Freischaltcode: nur wer"],
   ["Freischaltcode: ein Küchenfach ohne Geheimnis reicht", "briefkasten.mjs", ' || m[1] === "kueche")', ")", "Freischaltcode: nur wer"],
   ["Freischaltcode: keine Reserve für kleine Teile", "briefkasten.mjs", "n <= bk.kleinMax ? bk.reserve : 0", "0", "wenig Platz"],
   ["Freischaltcode: Gelöschtes belegt weiter Platz", "briefkasten.mjs", "for (const s of summen2) s.n -= n;", "", "wenig Platz"],
