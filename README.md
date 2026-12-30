@@ -4,7 +4,7 @@ Dateien mit einem **Einmal-Code** weitergeben, über den eigenen Server
 (`dateien.family-projekt.de`, Hetzner Cloud, Caddy im Docker).
 
 - **Du** meldest dich mit deinem Hauptcode an, lädst eine Datei hoch und bekommst
-  einen Code wie `7K4M-P2QX-9TRB` — mit Knöpfen für WhatsApp, E-Mail, Kopieren.
+  einen Code aus zwölf Zeichen (drei Gruppen zu vier) — mit Knöpfen für WhatsApp, E-Mail, Kopieren.
 - **Der Empfänger** öffnet die Seite (oder den Link), gibt den Code ein und lädt
   herunter. Nach einem **vollständigen** Download ist der Code verbraucht; ein
   abgebrochener Download am Handy darf wiederholt werden.
