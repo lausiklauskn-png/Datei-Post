@@ -73,7 +73,7 @@ async function mitWiederholung(fn, versuche = 3) {
 }
 function codeAusFeld(sel) {
   const roh = K.normalisiereCode($(sel).value);
-  if (!roh) throw new Error("Ein Code hat 12 Zeichen, zum Beispiel 7K4M-P2QX-9TRB.");
+  if (!roh) throw new Error("Der Code ist nicht vollständig. Er hat 12 Zeichen, in drei Gruppen zu vier.");
   return roh;
 }
 
