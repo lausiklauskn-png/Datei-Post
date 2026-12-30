@@ -140,7 +140,10 @@ export function starten(cfg = einstellungen()) {
     return c ? { ...c, kh } : null;
   }
 
-  const bk = briefkastenBauen({ daten: cfg.daten, bk: cfg.briefkasten, antwort, jsonKoerper, codeLesen, sperre: { gesperrt, fehler }, voll: () => platz(cfg.daten, cfg).voll });
+  const bk = briefkastenBauen({ daten: cfg.daten, bk: cfg.briefkasten, antwort, jsonKoerper, codeLesen, sperre: { gesperrt, fehler }, voll: () => platz(cfg.daten, cfg).voll,
+    bereiche: BEREICHE, zugaenge: async () => (await alleCodes()).filter((c) => c.art === "akte"),
+    // let in through the four digits: an access like any other, only that no invitation belongs to it
+    zugangNeu: async (bereich) => { const kh = sha256(zufall(32)); await jsonSchreiben(codeDatei(cfg.daten, kh), { art: "akte", status: "offen", erstellt: new Date().toISOString(), codeHaupt: null, fuer: [bereich], ziffern: true, dateiId: null, schluessel: null }); return kh; } });
 
   async function dateiAnlegen(req, res, ip) {
     const b = await jsonKoerper(req);
@@ -299,7 +302,7 @@ export function starten(cfg = einstellungen()) {
     return (await alleCodes()).find((c) => c.kh.startsWith(codeId)) || null;
   }
   const codeAussen = (c) => ({ id: c.kh.slice(0, 16), art: c.art, status: c.status, erstellt: c.erstellt,
-    abgeholt: c.abgeholt || null, benutzt: c.benutzt || null, codeHaupt: c.codeHaupt, nameHaupt: c.nameHaupt || null, fuer: c.fuer || null, dateiId: c.dateiId || null });
+    abgeholt: c.abgeholt || null, benutzt: c.benutzt || null, codeHaupt: c.codeHaupt, nameHaupt: c.nameHaupt || null, fuer: c.fuer || null, ...(c.ziffern ? { ziffern: true } : {}), dateiId: c.dateiId || null });
 
   async function liste(res) {
     const codes = await alleCodes();
@@ -324,7 +327,7 @@ export function starten(cfg = einstellungen()) {
     });
     const akteCodes = [];
     for (const c of codes) if (c.art === "akte") akteCodes.push({ ...codeAussen(c), ...(await bk.uebersicht(c.kh.slice(0, 16))) });
-    antwort(res, 200, { dateien, uploadCodes, kimsyncCodes, akteCodes, kimsync: { tage: cfg.kimsyncTage, herkunft: cfg.kimsyncHerkunft }, platz: platz(cfg.daten, cfg) });
+    antwort(res, 200, { dateien, uploadCodes, kimsyncCodes, akteCodes, freischalten: await bk.frei.uebersicht(), kimsync: { tage: cfg.kimsyncTage, herkunft: cfg.kimsyncHerkunft }, platz: platz(cfg.daten, cfg) });
   }
 
   async function codeAnlegen(req, res, art, dateiId) {
@@ -461,6 +464,7 @@ export function starten(cfg = einstellungen()) {
         }
         return antwort(res, 200, { ok: true });
       }
+      if ((m = url.match(/^\/api\/freischalten\/([a-z]+)$/)) && BEREICHE.includes(m[1]) && req.method === "DELETE") { await bk.frei.loeschen(m[1]); return antwort(res, 200, { ok: true }); }
       if (url === "/api/abmelden" && req.method === "POST") {
         sitzungen.delete(String(req.headers.authorization || "").replace(/^Bearer /, ""));
         return antwort(res, 200, { ok: true });

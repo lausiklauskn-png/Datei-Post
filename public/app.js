@@ -455,10 +455,15 @@ async function listeZeichnen() {
   const ak = $("#akte-liste"); ak.replaceChildren();
   const az = daten.akteCodes || [];
   if (!az.length) ak.append(el("li", { class: "info" }, "Noch niemand."));
+  for (const [bereich, x] of Object.entries(daten.freischalten || {})) ak.append(el("li", { "data-freischalten": bereich }, el("b", {}, "Vier Ziffern"), ` · ${bereich === "akten" ? "Akten" : "Rezeptbuch und Mixarium"} · seit ${datum(x.gesetzt)}${x.ruht ? " · ruhen, zu viele falsche Versuche" : ""} `,
+    el("button", { onclick: async () => {
+      if (!confirm("Die vier Ziffern löschen? Neue Leute kommen dann nur noch mit einer Einladung herein. Wer schon verbunden ist, bleibt es.")) return;
+      try { await api("/api/freischalten/" + bereich, { method: "DELETE" }); await listeZeichnen(); } catch (e) { melden(e.message, "fehler"); }
+    } }, "löschen")));
   for (const c of az) {
     const name = c.nameHaupt ? await K.textAuspacken(c.nameHaupt, sitzung.schluessel, "name").catch(() => "") : "";
-    ak.append(el("li", {}, el("b", {}, name || "Ohne Namen"), ` · ${!c.fuer ? "alle Apps" : c.fuer.includes("akten") ? "Akten" : "Rezeptbuch und Mixarium"} · seit ${datum(c.erstellt)} · ${c.faecher ? groesse(c.bytes) + (c.bleiben ? `, ${c.bleiben} × gemeinsame Bücher` : "") : "noch nicht benutzt"} `,
-      el("button", { onclick: async () => {
+    ak.append(el("li", {}, el("b", {}, c.ziffern ? "Über die vier Ziffern" : name || "Ohne Namen"), ` · ${!c.fuer ? "alle Apps" : c.fuer.includes("akten") ? "Akten" : "Rezeptbuch und Mixarium"} · seit ${datum(c.erstellt)} · ${c.faecher ? groesse(c.bytes) + (c.bleiben ? `, ${c.bleiben} × gemeinsame Bücher` : "") : "noch nicht benutzt"} `,
+      c.ziffern ? "" : el("button", { onclick: async () => {
         try { teilenZeigen(await K.textAuspacken(c.codeHaupt, sitzung.schluessel, "code"), "akte", name, !c.fuer || c.fuer.includes("akten")); } catch (e) { melden(e.message, "fehler"); }
       } }, "Einladung zeigen"), " ",
       el("button", { onclick: async () => {
