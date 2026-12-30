@@ -455,7 +455,7 @@ async function listeZeichnen() {
   const ak = $("#akte-liste"); ak.replaceChildren();
   const az = daten.akteCodes || [];
   if (!az.length) ak.append(el("li", { class: "info" }, "Noch niemand."));
-  for (const [bereich, x] of Object.entries(daten.freischalten || {})) ak.append(el("li", { "data-freischalten": bereich }, el("b", {}, "Vier Ziffern"), ` · ${bereich === "akten" ? "Akten" : "Rezeptbuch und Mixarium"} · seit ${datum(x.gesetzt)}${x.ruht ? " · ruhen, zu viele falsche Versuche" : ""} `,
+  for (const [bereich, x] of Object.entries(daten.freischalten || {})) if (x.gesetzt) ak.append(el("li", { "data-freischalten": bereich }, el("b", {}, "Vier Ziffern"), ` · ${bereich === "akten" ? "Akten" : "Rezeptbuch und Mixarium"} · seit ${datum(x.gesetzt)}${x.ruht ? " · ruhen, zu viele falsche Versuche" : ""} `,
     el("button", { onclick: async () => {
       if (!confirm("Die vier Ziffern löschen? Neue Leute kommen dann nur noch mit einer Einladung herein. Wer schon verbunden ist, bleibt es.")) return;
       try { await api("/api/freischalten/" + bereich, { method: "DELETE" }); await listeZeichnen(); } catch (e) { melden(e.message, "fehler"); }
@@ -463,6 +463,10 @@ async function listeZeichnen() {
   for (const c of az) {
     const name = c.nameHaupt ? await K.textAuspacken(c.nameHaupt, sitzung.schluessel, "name").catch(() => "") : "";
     ak.append(el("li", {}, el("b", {}, c.ziffern ? "Über die vier Ziffern" : name || "Ohne Namen"), ` · ${!c.fuer ? "alle Apps" : c.fuer.includes("akten") ? "Akten" : "Rezeptbuch und Mixarium"} · seit ${datum(c.erstellt)} · ${c.faecher ? groesse(c.bytes) + (c.bleiben ? `, ${c.bleiben} × gemeinsame Bücher` : "") : "noch nicht benutzt"} `,
+      ...Object.entries(daten.freischalten || {}).filter(([b]) => !c.ziffern && (!c.fuer || c.fuer.includes(b))).map(([b, x]) => { const was = b === "akten" ? "Akten" : "Rezepte"; return x.besitzer === c.id ? el("span", { "data-ziffern-von": b }, `· legt die vier Ziffern für ${was} fest `) : el("button", { "data-ziffern-geben": b, onclick: async () => {
+        if (x.gesetzt && !confirm("Die vier Ziffern, die jetzt gelten, werden damit gelöscht. Diese Person legt neue fest. Weiter?")) return;
+        try { await api("/api/freischalten/" + b, { method: "PUT", body: { zugang: c.id } }); await listeZeichnen(); } catch (e) { melden(e.message, "fehler"); }
+      } }, `darf die vier Ziffern festlegen (${was})`); }), " ",
       c.ziffern ? "" : el("button", { onclick: async () => {
         try { teilenZeigen(await K.textAuspacken(c.codeHaupt, sitzung.schluessel, "code"), "akte", name, !c.fuer || c.fuer.includes("akten")); } catch (e) { melden(e.message, "fehler"); }
       } }, "Einladung zeigen"), " ",
