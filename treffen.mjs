@@ -21,8 +21,13 @@ export function adresse(ip) {
 export function treffenBauen({ antwort, jsonKoerper, sperre, jetzt = Date.now }) {
   const alle = new Map();   // name -> { bis, ip, a, b, sagt: { a: [], b: [] } }, memory only
   const raeumen = () => { for (const [k, t] of alle) if (t.bis <= jetzt()) alle.delete(k); };
-  // Forgotten on time, also when nobody asks any more; the timer never keeps the process alive
-  const spaeter = (ms) => { setTimeout(raeumen, ms + 50).unref?.(); };
+  // Forgotten on time, also when nobody asks any more. ONE timer for all, set to the next one that ends: a timer per
+  // meeting stayed behind when the meeting was over and filled the memory. It never keeps the process alive.
+  let uhr = null, faellig = 0;
+  const spaeter = () => {
+    const naechstes = Math.min(...[...alle.values()].map((t) => t.bis)); if (!alle.size || (uhr && faellig <= naechstes)) return;
+    clearTimeout(uhr); faellig = naechstes; uhr = setTimeout(() => { uhr = null; raeumen(); spaeter(); }, Math.max(50, naechstes - jetzt() + 50)); uhr.unref?.();
+  };
 
   async function treffen(req, res, vonWo, rest) {
     const ip = adresse(vonWo);
@@ -32,14 +37,14 @@ export function treffenBauen({ antwort, jsonKoerper, sperre, jetzt = Date.now })
     if (!was && req.method === "POST") {   // the one who shows the picture
       await jsonKoerper(req, 1024); if (alle.has(name)) return sag(409, { fehler: "doppelt" });
       if (alle.size >= MAX || [...alle.values()].filter((x) => x.ip === ip).length >= JE_IP) return sag(429, { fehler: "viele" });
-      const a = crypto.randomBytes(16).toString("hex"); alle.set(name, { bis: jetzt() + OFFEN, ip, a, b: "", sagt: { a: [], b: [] } }); spaeter(OFFEN);
+      const a = crypto.randomBytes(16).toString("hex"); alle.set(name, { bis: jetzt() + OFFEN, ip, a, b: "", sagt: { a: [], b: [] } }); spaeter();
       return sag(201, { ausweis: a, sekunden: OFFEN / 1000 });
     }
     if (was === "dazu" && req.method === "POST") {   // the one who scanned it: exactly one, ever
       if (sperre.gesperrt(raten)) return sag(429, { fehler: "gesperrt" });
       await jsonKoerper(req, 1024); const x = alle.get(name); if (!x) { sperre.fehler(raten); return sag(404, { fehler: "vorbei" }); }
       if (x.b) return sag(409, { fehler: "benutzt" });
-      x.b = crypto.randomBytes(16).toString("hex"); x.bis = jetzt() + DAUER; spaeter(DAUER); return sag(200, { ausweis: x.b, sekunden: DAUER / 1000 });
+      x.b = crypto.randomBytes(16).toString("hex"); x.bis = jetzt() + DAUER; spaeter(); return sag(200, { ausweis: x.b, sekunden: DAUER / 1000 });
     }
     const aus = String(req.headers["x-gast"] || ""), seite = t && (gleich(aus, t.a) ? "a" : t.b && gleich(aus, t.b) ? "b" : "");
     if (!seite) return sag(404, { fehler: "vorbei" });   // wrong pass and "over" look the same

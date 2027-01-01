@@ -77,3 +77,10 @@ test("Treffpunkt: nie mehr als 300, und fünf je Anschluss (IPv6 je /64)", async
 test("Treffpunkt: beendet, während noch etwas gesagt wird: das gilt nicht als angekommen", async () => {
   const s = still(), n = id(), g = (await s.ruf("POST", n))[1].ausweis; let los; const warte = new Promise((f) => { los = f; }), p = s.ruf("POST", `${n}/sagen`, { g, warte, body: { nr: 0, paket: "QUJD" } }); await s.ruf("DELETE", n, { g }); los(); assert.equal((await p)[0], 404);
 });
+
+test("Treffpunkt: viele beendete Treffen hinterlassen nur einen Timer, und auch ein begonnenes vergisst sich selbst", async (k) => {
+  const echt = globalThis.setTimeout; let offen = 0; const echtWeg = globalThis.clearTimeout, meine = new Set(); globalThis.setTimeout = (f, ms, ...r) => { offen++; const u = echt(() => { offen--; meine.delete(u); f(...r); }, ms); meine.add(u); return u; }; globalThis.clearTimeout = (u) => { if (meine.delete(u)) offen--; echtWeg(u); };
+  try { const s = still({ jetzt: Date.now }); for (let i = 0; i < 200; i++) { const n = id(), g = (await s.ruf("POST", n))[1].ausweis; await s.ruf("POST", `${n}/dazu`); await s.ruf("DELETE", n, { g }); } assert.equal(s.t.zahl(), 0); assert.ok(offen <= 1, `${offen} Timer`); } finally { globalThis.setTimeout = echt; globalThis.clearTimeout = echtWeg; }
+  k.mock.timers.enable({ apis: ["setTimeout", "Date"] }); const s = still({ jetzt: Date.now }), n = id(); await s.ruf("POST", n); k.mock.timers.tick(60000); await s.ruf("POST", `${n}/dazu`); k.mock.timers.tick(590000); assert.equal(s.t.zahl(), 1, "ein begonnenes bleibt zehn Minuten"); k.mock.timers.tick(11000); assert.equal(s.t.zahl(), 0);
+  const m = id(); await s.ruf("POST", m); await s.ruf("POST", `${m}/dazu`); k.mock.timers.tick(181000); /* jetzt wartet die Uhr auf das lange */ await s.ruf("POST", id()); k.mock.timers.tick(181000); assert.equal(s.t.zahl(), 1, "das kürzere wartet nicht auf das längere");
+});
