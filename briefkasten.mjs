@@ -14,6 +14,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { freischaltenBauen } from "./freischalten.mjs";
+import { treffenBauen } from "./treffen.mjs";
 
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const zufall = (n) => crypto.randomBytes(n).toString("hex");
@@ -109,6 +110,7 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
   };
   const summenVon = async (m) => m.ziffern ? [await zugangBytes(m.zugang), await zugangBytes("ziffern")] : [await zugangBytes(m.zugang)];
   const einzeln = async (t) => (await fsp.stat(t.datei).catch(() => ({ size: 0 }))).size;
+  const treffen = treffenBauen({ antwort, jsonKoerper, sperre });
   const raumWeg = () => { for (const [n, r] of raeume) if (r.bis <= Date.now()) raeume.delete(n); };
   const raumVon = (fach) => { raumWeg(); return [...raeume.values()].find((r) => r.fach === fach) || null; };
 
@@ -121,6 +123,9 @@ export function briefkastenBauen({ daten, bk, antwort, jsonKoerper, codeLesen, s
       return res.end();
     }
     const rest = url.slice("/api/briefkasten".length); let m;
+
+    // ── two devices meet over a QR code ──
+    if (rest.startsWith("/treffen/")) { if (!(await treffen(req, res, ip, rest))) antwort(res, 404, { fehler: "weg" }); return; }
 
     // ── the four digits that stand in for an invitation ──
     if ((m = rest.match(/^\/frei\/([a-z]+)$/)) && bereiche.includes(m[1]) && req.method === "POST") {
