@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { starten, einstellungen, hauptcodeSetzen } from "../server.mjs";
-import { treffenBauen } from "../treffen.mjs";
+import { adresse, treffenBauen } from "../treffen.mjs";
 
 const APP = "https://localhost", id = () => crypto.randomBytes(16).toString("hex"), W = "/api/briefkasten/treffen/";
 async function aufbau() {
@@ -20,9 +20,9 @@ async function aufbau() {
 test("Treffpunkt: zeigen, scannen, beide sagen etwas, beenden; auf der Platte steht nichts", async () => {
   const a = await aufbau();
   try {
-    const n = id(), z = await a.api(W + n, "POST", {}); assert.equal(z.status, 201); assert.equal(z.daten.sekunden, 600); const A = z.daten.ausweis;
+    const n = id(), z = await a.api(W + n, "POST", {}); assert.equal(z.status, 201); assert.equal(z.daten.sekunden, 180); const A = z.daten.ausweis;
     assert.deepEqual((await a.api(W + n, "GET", undefined, A)).daten, { da: false, sagt: [] });
-    const s = await a.api(`${W + n}/dazu`, "POST", {}); assert.equal(s.status, 200); const B = s.daten.ausweis; assert.notEqual(A, B);
+    const s = await a.api(`${W + n}/dazu`, "POST", {}); assert.equal(s.status, 200); assert.equal(s.daten.sekunden, 600); const B = s.daten.ausweis; assert.notEqual(A, B);
     assert.equal((await a.api(`${W + n}/dazu`, "POST", {})).status, 409, "ein Bild, ein Gerät");
     assert.equal((await a.api(`${W + n}/sagen`, "POST", { nr: 0, paket: "QUJD" }, A)).status, 200);
     assert.equal((await a.api(`${W + n}/sagen`, "POST", { nr: 0, paket: "QUJD" }, A)).status, 200, "dasselbe noch einmal ist kein Fehler");
@@ -38,7 +38,9 @@ test("Treffpunkt: ohne Ausweis nichts, fremde Seite nichts, zu Großes nichts", 
   try {
     const n = id(), A = (await a.api(W + n, "POST", {})).daten.ausweis; assert.equal((await a.api(W + n, "POST", {})).status, 409);
     for (const g of [undefined, "", "0".repeat(32), A.slice(1)]) { assert.equal((await a.api(W + n, "GET", undefined, g)).status, 404); assert.equal((await a.api(W + n, "DELETE", undefined, g)).status, 404); assert.equal((await a.api(`${W + n}/sagen`, "POST", { nr: 0, paket: "QUJD" }, g)).status, 404); }
-    for (const p of [undefined, "", "nicht erlaubt!", 5]) assert.equal((await a.api(`${W + n}/sagen`, "POST", { nr: 0, paket: p }, A)).status, 400);
+    for (const p of [undefined, null, "", "nicht erlaubt!", 5]) assert.equal((await a.api(`${W + n}/sagen`, "POST", { nr: 0, paket: p }, A)).status, 400);
+    for (const k of [null, 5, "x", []]) assert.equal((await a.api(`${W + n}/sagen`, "POST", k, A)).status, 400, `Körper ${JSON.stringify(k)}`);
+    assert.equal((await a.api(`${W + n}/sagen`, "POST", { nr: 0, paket: "A".repeat(12 * 1024 + 4) }, A)).status, 400, "knapp über 12 KB");
     assert.ok([400, 413].includes((await a.api(`${W + n}/sagen`, "POST", { nr: 0, paket: "A".repeat(20000) }, A)).status));
     for (let i = 0; i < 8; i++) assert.equal((await a.api(`${W + n}/sagen`, "POST", { nr: i, paket: "QUJD" }, A)).status, 200); assert.equal((await a.api(`${W + n}/sagen`, "POST", { nr: 8, paket: "QUJD" }, A)).status, 409);
     assert.equal((await a.api(W + "kurz", "POST", {})).status, 404); assert.equal((await a.api(W + n, "GET", undefined, A, "https://fremd.example")).kopf.get("access-control-allow-origin"), null);
@@ -49,12 +51,29 @@ test("Treffpunkt: raten wird gebremst, je Adresse nur wenige", async () => {
   const a = await aufbau();
   try {
     let gebremst = 0; for (let i = 0; i < 40; i++) if ((await a.api(`${W + id()}/dazu`, "POST", {})).status === 429) gebremst++; assert.ok(gebremst > 0);
-    const l = []; for (let i = 0; i < 21; i++) l.push((await a.api(W + id(), "POST", {})).status); assert.deepEqual([l.filter((x) => x === 201).length, l.at(-1)], [20, 429]);
+    const l = []; for (let i = 0; i < 7; i++) l.push((await a.api(W + id(), "POST", {})).status); assert.deepEqual([l.filter((x) => x === 201).length, l.at(-1)], [5, 429]);
   } finally { a.zu(); }
 });
 
-test("Treffpunkt: nach zehn Minuten ist er vorbei", async () => {
-  let uhr = 1e12; const antworten = [], t = treffenBauen({ jetzt: () => uhr, sperre: { gesperrt: () => false, fehler() {} }, jsonKoerper: async (q) => q.body || {}, antwort: (_r, s, o) => antworten.push([s, o]) }), n = id();
-  await t({ method: "POST", headers: {} }, {}, "1", `/treffen/${n}`); const g = antworten.at(-1)[1].ausweis; uhr += 599000; await t({ method: "GET", headers: { "x-gast": g } }, {}, "1", `/treffen/${n}`); assert.equal(antworten.at(-1)[0], 200);
-  uhr += 2000; await t({ method: "GET", headers: { "x-gast": g } }, {}, "1", `/treffen/${n}`); assert.equal(antworten.at(-1)[0], 404); await t({ method: "POST", headers: {} }, {}, "2", `/treffen/${n}/dazu`); assert.equal(antworten.at(-1)[0], 404);
+/** Ohne Netz und mit eigener Uhr */
+function still(mehr = {}) { const s = { uhr: 1e12 }, aus = []; s.t = treffenBauen({ jetzt: () => s.uhr, sperre: { gesperrt: () => false, fehler() {} }, jsonKoerper: async (q) => { await q.warte; return "body" in q ? q.body : {}; }, antwort: (_r, c, o) => aus.push([c, o]), ...mehr }); s.ruf = async (method, pfad, o = {}) => { await s.t({ method, headers: { "x-gast": o.g }, ...o }, {}, o.ip || "1.2.3.4", `/treffen/${pfad}`); return aus.at(-1); }; return s; }
+
+test("Treffpunkt: ein Bild, das niemand scannt, gilt drei Minuten, ein Treffen zehn", async () => {
+  const s = still(), n = id(), g = (await s.ruf("POST", n))[1].ausweis; s.uhr += 179000; assert.equal((await s.ruf("GET", n, { g }))[0], 200);
+  const h = (await s.ruf("POST", `${n}/dazu`))[1].ausweis; s.uhr += 599000; assert.equal((await s.ruf("GET", n, { g: h }))[0], 200); s.uhr += 2000; assert.equal((await s.ruf("GET", n, { g }))[0], 404); assert.equal((await s.ruf("POST", `${n}/dazu`, { ip: "2" }))[0], 404);
+  const m = id(); await s.ruf("POST", m); s.uhr += 181000; assert.equal((await s.ruf("POST", `${m}/dazu`))[0], 404, "nicht gescannt: nach drei Minuten weg");
+});
+
+test("Treffpunkt: vergessen wird von selbst, auch wenn niemand mehr fragt", async (k) => {
+  k.mock.timers.enable({ apis: ["setTimeout", "Date"] }); const s = still({ jetzt: Date.now }); await s.ruf("POST", id()); assert.equal(s.t.zahl(), 1); k.mock.timers.tick(179000); assert.equal(s.t.zahl(), 1); k.mock.timers.tick(2000); assert.equal(s.t.zahl(), 0);
+});
+
+test("Treffpunkt: nie mehr als 300, und fünf je Anschluss (IPv6 je /64)", async () => {
+  const s = still(); let da = 0; for (let i = 0; i < 320; i++) if ((await s.ruf("POST", id(), { ip: `10.0.${i >> 8}.${i & 255}` }))[0] === 201) da++; assert.equal(da, 300); assert.equal(s.t.zahl(), 300);
+  const v = still(); da = 0; for (let i = 0; i < 9; i++) if ((await v.ruf("POST", id(), { ip: `2001:db8:1:2:${i}::${i + 1}` }))[0] === 201) da++; assert.equal(da, 5); assert.equal((await v.ruf("POST", id(), { ip: "2001:db8:1:3::1" }))[0], 201);
+  assert.deepEqual(["2001:db8:1:2:3:4:5:6", "2001:0db8:0001:0002::1", "::1", "::ffff:1.2.3.4", "1.2.3.4", "fe80::1%eth0"].map(adresse), ["2001:db8:1:2::/64", "2001:db8:1:2::/64", "0:0:0:0::/64", "1.2.3.4", "1.2.3.4", "fe80:0:0:0::/64"]);
+});
+
+test("Treffpunkt: beendet, während noch etwas gesagt wird: das gilt nicht als angekommen", async () => {
+  const s = still(), n = id(), g = (await s.ruf("POST", n))[1].ausweis; let los; const warte = new Promise((f) => { los = f; }), p = s.ruf("POST", `${n}/sagen`, { g, warte, body: { nr: 0, paket: "QUJD" } }); await s.ruf("DELETE", n, { g }); los(); assert.equal((await p)[0], 404);
 });
