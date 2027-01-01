@@ -42,6 +42,9 @@ node tests/gegenprobe.mjs      # 58 Fälle, jeder muss rot werden — mit dem ri
   CORS nur für `KIMSYNC_HERKUNFT`, **nie `*`**; Ablauf `KIMSYNC_TAGE`, danach 410
   und Aufräumen; halbfertig → 410; Widerruf nimmt die Videos mit. Der Code
   steht nie im Text zum Weitergeben und nie auf dem Knopf.
+- **Treffpunkt** (2027-01-01, `treffen.mjs`, `/api/briefkasten/treffen/<Name>`): zwei Geräte verbinden sich über einen QR-Code. Name und Schlüssel folgen beide aus dem Bild, der Server sieht nur Verschlüsseltes und hält es nur im Arbeitsspeicher: ungescannt drei Minuten, danach höchstens zehn, dann von selbst vergessen. Fünf je Anschluss (IPv6 je /64), 300 insgesamt, acht Nachrichten je Seite zu 12 KB. Den Ablauf dazu macht die App (`lib/verbinden-qr.ts` in Meine Familienakte).
+  EIN gemeinsamer Timer räumt auf (einer je Treffen blieb nach dem Beenden liegen und füllte den Speicher). Ein Zugang ist nicht nötig, ein neuer PC hat noch keinen. **Regeln:** genau ein Gerät kann dazukommen · Gesagtes ändert niemand mehr · Gespeichertes ist von hier aus nie zu erreichen ·
+  falscher Ausweis und „vorbei“ sehen gleich aus. Den Ablauf (wer gibt, Prüfzahl, Ja am gebenden Gerät) macht die App, Quelle Familienakte. Probe `tests/treffen.test.mjs`.
 - **Freischaltcode** (2026-12-30, `freischalten.mjs`): vier Ziffern statt einer Einladung. Wer sie kennt, bekommt
   über `POST /api/briefkasten/frei/<akten|kueche>` einen Pass (eine Stunde, EIN Zugang, darin auch mehrere Fächer) und damit einen EIGENEN Zugang,
   nie fremde Daten. Setzen und ändern: `PUT /<fach>/frei/<bereich>`, nur der Besitzer: der älteste eingeladene Zugang,
